@@ -1,0 +1,164 @@
+import type {
+  AssetClass,
+  CadenceState,
+  EnergyLevel,
+  EnergyRequired,
+  FinanceBucket,
+  ViewId,
+  Zone,
+} from './cadence';
+
+export type CopilotBadgeZone = 'Work' | 'Projects' | 'Personal' | 'Finances';
+export type CopilotZoneFilter = 'All' | Zone;
+export type CopilotModelId = 'gemini-3.5-flash-lite' | 'gemini-3.5-pro';
+
+export interface CopilotAction {
+  type?:
+    | 'add_task'
+    | 'createTask'
+    | 'CREATE_TASK'
+    | 'add_reminder'
+    | 'CREATE_EVENT'
+    | 'reschedule_event'
+    | 'updateScheduleBlocks'
+    | 'UPDATE_EVENT'
+    | 'DELETE_EVENT'
+    | 'defer_task'
+    | 'deferTasksToDate'
+    | 'drop_task'
+    | 'prioritize_task'
+    | 'shift_on_overrun'
+    | 'add_note'
+    | 'createNote'
+    | 'add_transaction'
+    | 'LOG_EXPENSE'
+    | 'update_investment'
+    | 'updateAssetAllocation'
+    | 'update_land_plot'
+    | 'update_reserve_goal'
+    | 'add_grocery'
+    | 'add_wishlist'
+    | 'add_trip'
+    | 'ADD_SPACE_ITEMS';
+  id?: string;
+  actionType?: string;
+  targetSpace?: string;
+  items?: string[];
+  diffFrom?: string;
+  diffTo?: string;
+  title?: string;
+  content?: string;
+  projectId?: string;
+  taskId?: string;
+  reminderId?: string;
+  plotId?: string;
+  goalId?: string;
+  zone?: Zone;
+  projectTag?: string;
+  energyRequired?: EnergyRequired;
+  energy?: EnergyLevel;
+  durationMinutes?: number;
+  overrunMinutes?: number;
+  date?: string;
+  time?: string;
+  startTime?: string;
+  endTime?: string;
+  category?: string;
+  txType?: 'Income' | 'Expense';
+  bucket?: FinanceBucket;
+  amount?: number;
+  projectedMonthlyRent?: number;
+  investmentName?: string;
+  assetClass?: AssetClass;
+  investedAmount?: number;
+  currentValue?: number;
+  destination?: string;
+  dates?: string;
+  budget?: number;
+}
+
+export interface ExecutionStepItem {
+  id: string;
+  description: string;
+  zone: CopilotBadgeZone;
+  completed: boolean;
+}
+
+export interface ProposedDiffRow {
+  id: string;
+  zone: CopilotBadgeZone;
+  itemTitle: string;
+  currentValue: string;
+  proposedValue: string;
+  action: CopilotAction;
+}
+
+export interface ExecutionProposal {
+  id: string;
+  title: string;
+  summary?: string;
+  steps: ExecutionStepItem[];
+  diffs: ProposedDiffRow[];
+  status: 'proposed' | 'editing' | 'applied' | 'reverted' | 'dismissed';
+  appliedSummary?: string;
+  previousState?: CadenceState;
+  targetView?: ViewId;
+  targetSpaceId?: string;
+}
+
+export interface CopilotEntityMention {
+  id: string;
+  name: string;
+  kind: 'Project' | 'Asset' | 'Space' | 'Event';
+  zone: CopilotBadgeZone;
+  meta: string;
+}
+
+export const VIEW_DISPLAY_NAMES: Record<ViewId, string> = {
+  dashboard: 'Home',
+  calendar: 'Calendar',
+  notes: 'Notes',
+  reports: 'Reports',
+  startups: 'Projects',
+  career: 'Work & Career',
+  finance: 'Finances',
+  assets: 'Assets & Property',
+  vault: 'Vault & Docs',
+  life: 'Family & Travel',
+  spaces: 'Spaces',
+  wishlist: 'Wishlist & Movies',
+  blueprint: 'Weekly Plan',
+  reset: 'Weekly Review',
+  integrations: 'Connected Apps',
+  settings: 'Settings',
+};
+
+export const COPILOT_ZONE_STYLES: Record<
+  CopilotBadgeZone,
+  { bg: string; text: string; border: string; label: string }
+> = {
+  Work: {
+    bg: 'bg-[#EFF6FF]',
+    text: 'text-[#2563EB]',
+    border: 'border-[#BFDBFE]',
+    label: 'WORK',
+  },
+  Projects: {
+    bg: 'bg-[#ECFDF5]',
+    text: 'text-[#059669]',
+    border: 'border-[#A7F3D0]',
+    label: 'PROJECTS',
+  },
+  Personal: {
+    bg: 'bg-[#FFFBEB]',
+    text: 'text-[#D97706]',
+    border: 'border-[#FDE68A]',
+    label: 'PERSONAL',
+  },
+  Finances: {
+    bg: 'bg-[#F5F3FF]',
+    text: 'text-[#7C3AED]',
+    border: 'border-[#DDD6FE]',
+    label: 'FINANCES',
+  },
+};

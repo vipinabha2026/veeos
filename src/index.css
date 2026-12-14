@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --cadence-shell: #F7F8FB;
+    --cadence-surface: #FFFFFF;
+    --cadence-surface-alt: #FAFAFC;
+    --cadence-inset: #F3F4F6;
+    --cadence-border: #E5E7EB;
+    --cadence-ink: #111827;
+    --cadence-muted: #6B7280;
+    --cadence-accent: #4F46E5;
+    --cadence-accent-soft: #EEF2FF;
+  }
+
+  html {
+    font-family: 'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #F7F8FB;
+    color: #111827;
+  }
+
+  button,
+  [role="button"],
+  select {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle refined scrollbars matching warm stone workspace */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D6D8CE;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #B8BBB0;
+}
