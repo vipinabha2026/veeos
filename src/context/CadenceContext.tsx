@@ -11,7 +11,19 @@ import {
   requestGoogleAccessToken,
   sendBrowserNotification,
 } from '../utils/googleCalendarSync';
-import { clearAllVaultFiles, deleteVaultFile } from '../utils/indexedDbFiles';
+import {
+  clearAllVaultFiles,
+  deleteVaultFile,
+  getVaultFile,
+  saveVaultFile,
+  type StoredVaultFile,
+} from '../utils/indexedDbFiles';
+import {
+  deleteFileFromDrive,
+  resolveFileWithCache,
+  uploadFileToDrive,
+  type ResolveCachedFileResult,
+} from '../utils/googleDriveSync';
 import {
   appModeToZone,
   energyLevelToRequired,
@@ -70,6 +82,7 @@ import {
   type ImportLogEntry,
   type LandPlotRoadmap,
   type LifeCommitment,
+  type NoteAttachment,
   type NoteAudioClip,
   type NoteScope,
   type Pillar,
@@ -477,7 +490,26 @@ interface CadenceContextValue {
   ) => void;
   deleteVaultCredential: (id: string) => void;
   addVaultDoc: (input: Omit<VaultDocument, 'id'>) => void;
+  updateVaultDoc: (id: string, patch: Partial<Omit<VaultDocument, 'id'>>) => void;
   deleteVaultDoc: (id: string) => void;
+  saveAndSyncFile: (record: StoredVaultFile) => Promise<{
+    driveFileId?: string;
+    driveWebViewLink?: string;
+    driveError?: string;
+  }>;
+  loadCachedOrDriveFile: (params: {
+    storageId?: string;
+    fileName: string;
+    fileType: string;
+    inlineDataUrl?: string;
+    driveFileId?: string;
+  }) => Promise<ResolveCachedFileResult>;
+  syncLocalFilesToDrive: () => Promise<{
+    ok: boolean;
+    uploaded: number;
+    failed: number;
+    error?: string;
+  }>;
   // Chief of Staff, Watchtower, Spouse/Architect, Panchang & Travel Reels
   resolveBinaryDecision: (id: string, choice: 'A' | 'B') => void;
   resolveWebhookAlert: (id: string) => void;
@@ -519,6 +551,8 @@ interface CadenceContextValue {
   deleteNoteChecklistItem: (noteId: string, itemId: string) => void;
   addNoteAudioClip: (noteId: string, clip: NoteAudioClip) => void;
   deleteNoteAudioClip: (noteId: string, clipId: string) => void;
+  addNoteAttachment: (noteId: string, attachment: NoteAttachment) => void;
+  deleteNoteAttachment: (noteId: string, attachmentId: string) => void;
   completeReset: () => void;
   completeMonthlyRitual: () => void;
   addCustomBrand: (input: Omit<CustomBrandLogo, 'id'>) => string;
@@ -3885,16 +3919,196 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
+  const updateVaultDoc: CadenceContextValue['updateVaultDoc'] = (id, patch) => {
+    setState((prev) => ({
+      ...prev,
+      vaultDocs: prev.vaultDocs.map((d) =>
+        d.id === id ? { ...d, ...patch } : d
+      ),
+    }));
+  };
+
   const deleteVaultDoc = (id: string) => {
     const doc = state.vaultDocs.find((d) => d.id === id);
     if (doc?.fileStorageId) {
       void deleteVaultFile(doc.fileStorageId).catch(() => {});
+    }
+    if (doc?.driveFileId && googleAccessToken) {
+      void deleteFileFromDrive(googleAccessToken, doc.driveFileId).catch(() => {});
     }
     setState((prev) => ({
       ...prev,
       vaultDocs: prev.vaultDocs.filter((d) => d.id !== id),
     }));
   };
+
+  const saveAndSyncFile: CadenceContextValue['saveAndSyncFile'] = async (
+    record
+  ) => {
+    await saveVaultFile(record).catch(() => {});
+    const autoSyncEnabled = state.googleCalendarConfig?.driveAutoSync !== false;
+    if (!googleAccessToken || !autoSyncEnabled) {
+      return {};
+    }
+    try {
+      const uploaded = await uploadFileToDrive({
+        accessToken: googleAccessToken,
+        fileName: record.fileName,
+        mimeType: record.fileType || 'application/octet-stream',
+        dataUrl: record.dataUrl,
+        folderId: state.googleCalendarConfig?.driveFolderId,
+      });
+      if (
+        uploaded.folderId &&
+        uploaded.folderId !== state.googleCalendarConfig?.driveFolderId
+      ) {
+        updateGoogleCalendarConfig({ driveFolderId: uploaded.folderId });
+      }
+      return {
+        driveFileId: uploaded.driveFileId,
+        driveWebViewLink: uploaded.driveWebViewLink,
+      };
+    } catch (err) {
+      return {
+        driveError:
+          err instanceof Error ? err.message : 'Google Drive upload failed',
+      };
+    }
+  };
+
+  const loadCachedOrDriveFile: CadenceContextValue['loadCachedOrDriveFile'] =
+    async (params) => {
+      return resolveFileWithCache({
+        ...params,
+        googleAccessToken,
+      });
+    };
+
+  const syncLocalFilesToDrive: CadenceContextValue['syncLocalFilesToDrive'] =
+    async () => {
+      if (!googleAccessToken) {
+        return {
+          ok: false,
+          uploaded: 0,
+          failed: 0,
+          error: 'Sign in with Google first to sync files to Google Drive.',
+        };
+      }
+      let uploadedCount = 0;
+      let failedCount = 0;
+      let folderId = state.googleCalendarConfig?.driveFolderId;
+
+      for (const doc of state.vaultDocs) {
+        if (doc.driveFileId) continue;
+        let dataUrl = doc.fileDataUrl;
+        if (!dataUrl && doc.fileStorageId) {
+          const cached = await getVaultFile(doc.fileStorageId).catch(() => undefined);
+          dataUrl = cached?.dataUrl;
+        }
+        if (!dataUrl || !doc.fileName) continue;
+        try {
+          const res = await uploadFileToDrive({
+            accessToken: googleAccessToken,
+            fileName: doc.fileName,
+            mimeType: doc.fileType || 'application/octet-stream',
+            dataUrl,
+            folderId,
+          });
+          folderId = res.folderId;
+          updateVaultDoc(doc.id, {
+            driveFileId: res.driveFileId,
+            driveWebViewLink: res.driveWebViewLink,
+          });
+          uploadedCount += 1;
+        } catch {
+          failedCount += 1;
+        }
+      }
+
+      for (const note of state.notes) {
+        for (const clip of note.audioClips ?? []) {
+          if (clip.driveFileId) continue;
+          const cached = await getVaultFile(clip.id).catch(() => undefined);
+          if (!cached?.dataUrl) continue;
+          try {
+            const res = await uploadFileToDrive({
+              accessToken: googleAccessToken,
+              fileName: cached.fileName || `${clip.label}.webm`,
+              mimeType: clip.mimeType || 'audio/webm',
+              dataUrl: cached.dataUrl,
+              folderId,
+            });
+            folderId = res.folderId;
+            setState((prev) => ({
+              ...prev,
+              notes: prev.notes.map((n) =>
+                n.id === note.id
+                  ? {
+                      ...n,
+                      audioClips: (n.audioClips ?? []).map((c) =>
+                        c.id === clip.id
+                          ? { ...c, driveFileId: res.driveFileId }
+                          : c
+                      ),
+                    }
+                  : n
+              ),
+            }));
+            uploadedCount += 1;
+          } catch {
+            failedCount += 1;
+          }
+        }
+
+        for (const att of note.attachments ?? []) {
+          if (att.driveFileId) continue;
+          const cached = await getVaultFile(att.id).catch(() => undefined);
+          if (!cached?.dataUrl) continue;
+          try {
+            const res = await uploadFileToDrive({
+              accessToken: googleAccessToken,
+              fileName: att.fileName,
+              mimeType: att.mimeType || 'application/octet-stream',
+              dataUrl: cached.dataUrl,
+              folderId,
+            });
+            folderId = res.folderId;
+            setState((prev) => ({
+              ...prev,
+              notes: prev.notes.map((n) =>
+                n.id === note.id
+                  ? {
+                      ...n,
+                      attachments: (n.attachments ?? []).map((a) =>
+                        a.id === att.id
+                          ? {
+                              ...a,
+                              driveFileId: res.driveFileId,
+                              driveWebViewLink: res.driveWebViewLink,
+                            }
+                          : a
+                      ),
+                    }
+                  : n
+              ),
+            }));
+            uploadedCount += 1;
+          } catch {
+            failedCount += 1;
+          }
+        }
+      }
+
+      if (folderId && folderId !== state.googleCalendarConfig?.driveFolderId) {
+        updateGoogleCalendarConfig({ driveFolderId: folderId });
+      }
+
+      return {
+        ok: failedCount === 0,
+        uploaded: uploadedCount,
+        failed: failedCount,
+      };
+    };
 
   const resolveBinaryDecision = (id: string, choice: 'A' | 'B') => {
     setState((prev) => ({
@@ -4344,7 +4558,12 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteNoteAudioClip = (noteId: string, clipId: string) => {
+    const note = state.notes.find((n) => n.id === noteId);
+    const clip = note?.audioClips?.find((c) => c.id === clipId);
     void deleteVaultFile(clipId).catch(() => {});
+    if (clip?.driveFileId && googleAccessToken) {
+      void deleteFileFromDrive(googleAccessToken, clip.driveFileId).catch(() => {});
+    }
     setState((prev) => ({
       ...prev,
       notes: prev.notes.map((n) =>
@@ -4352,6 +4571,44 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
           ? {
               ...n,
               audioClips: (n.audioClips ?? []).filter((c) => c.id !== clipId),
+              updatedAt: new Date().toISOString(),
+            }
+          : n
+      ),
+    }));
+  };
+
+  const addNoteAttachment = (noteId: string, attachment: NoteAttachment) => {
+    setState((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) =>
+        n.id === noteId
+          ? {
+              ...n,
+              attachments: [...(n.attachments ?? []), attachment],
+              updatedAt: new Date().toISOString(),
+            }
+          : n
+      ),
+    }));
+  };
+
+  const deleteNoteAttachment = (noteId: string, attachmentId: string) => {
+    const note = state.notes.find((n) => n.id === noteId);
+    const att = note?.attachments?.find((a) => a.id === attachmentId);
+    void deleteVaultFile(attachmentId).catch(() => {});
+    if (att?.driveFileId && googleAccessToken) {
+      void deleteFileFromDrive(googleAccessToken, att.driveFileId).catch(() => {});
+    }
+    setState((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) =>
+        n.id === noteId
+          ? {
+              ...n,
+              attachments: (n.attachments ?? []).filter(
+                (a) => a.id !== attachmentId
+              ),
               updatedAt: new Date().toISOString(),
             }
           : n
@@ -4791,7 +5048,11 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         addVaultCredential,
         deleteVaultCredential,
         addVaultDoc,
+        updateVaultDoc,
         deleteVaultDoc,
+        saveAndSyncFile,
+        loadCachedOrDriveFile,
+        syncLocalFilesToDrive,
         resolveBinaryDecision,
         resolveWebhookAlert,
         approveFreelancerTask,
@@ -4821,6 +5082,8 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         deleteNoteChecklistItem,
         addNoteAudioClip,
         deleteNoteAudioClip,
+        addNoteAttachment,
+        deleteNoteAttachment,
         completeReset,
         completeMonthlyRitual,
         addCustomBrand,

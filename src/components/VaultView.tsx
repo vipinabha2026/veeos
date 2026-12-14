@@ -10,7 +10,6 @@ import {
   encryptJsonWithPin,
   hashVaultPin,
 } from '../utils/cryptoVault';
-import { getVaultFile, saveVaultFile } from '../utils/indexedDbFiles';
 import { BrandLogo } from './BrandLogo';
 import { ShieldIcon, TrashIcon } from './Icons';
 import { Modal } from './Modal';
@@ -25,10 +24,15 @@ function formatBytes(bytes?: number): string {
 export function VaultView() {
   const {
     state,
+    googleAccessToken,
+    connectGoogleCalendarOAuth,
     setVaultPin,
     setEncryptedVaultData,
     addVaultDoc,
     deleteVaultDoc,
+    saveAndSyncFile,
+    loadCachedOrDriveFile,
+    syncLocalFilesToDrive,
     addDropdownOption,
   } = useCadence();
 
@@ -87,6 +91,10 @@ export function VaultView() {
   const [previewDoc, setPreviewDoc] = useState<VaultDocument | null>(null);
   const [previewDataUrl, setPreviewDataUrl] = useState<string | undefined>();
   const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewNeedsDriveAuth, setPreviewNeedsDriveAuth] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [savingDoc, setSavingDoc] = useState(false);
+  const [driveSyncingAll, setDriveSyncingAll] = useState(false);
 
   const flashCopy = (label: string) => {
     setCopiedMsg(label);
@@ -233,13 +241,18 @@ export function VaultView() {
 
   const handleAddDoc = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!docTitle.trim()) return;
+    if (!docTitle.trim() || savingDoc) return;
+    setSavingDoc(true);
 
     let fileStorageId: string | undefined;
-    if (docFileDataUrl && docFileName) {
-      fileStorageId = `vf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      try {
-        await saveVaultFile({
+    let driveFileId: string | undefined;
+    let driveWebViewLink: string | undefined;
+    let driveError: string | undefined;
+
+    try {
+      if (docFileDataUrl && docFileName) {
+        fileStorageId = `vf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const syncRes = await saveAndSyncFile({
           id: fileStorageId,
           fileName: docFileName,
           fileType: docFileType ?? 'application/octet-stream',
@@ -247,57 +260,122 @@ export function VaultView() {
           sizeBytes: docFileSize ?? docFileDataUrl.length,
           savedAt: new Date().toISOString(),
         });
-      } catch {
-        // Fallback if IndexedDB is unavailable in restricted mode
+        driveFileId = syncRes.driveFileId;
+        driveWebViewLink = syncRes.driveWebViewLink;
+        driveError = syncRes.driveError;
       }
+
+      addVaultDoc({
+        title: docTitle,
+        category: docCategory,
+        holder: docHolder.trim() || 'Self',
+        expiryOrRenewal: docExpiry.trim() || 'No expiry',
+        refNumber: docRef.trim() || '—',
+        notes: docNotes.trim() || 'Stored in Vault',
+        tags: docTags
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+        fileName: docFileName,
+        fileType: docFileType,
+        fileSizeBytes: docFileSize,
+        fileStorageId,
+        driveFileId,
+        driveWebViewLink,
+        // Do not store large binary payloads in state when IndexedDB/Drive succeeded
+        fileDataUrl: fileStorageId || driveFileId ? undefined : docFileDataUrl,
+      });
+
+      if (driveFileId) {
+        flashCopy('Saved locally & backed up to Google Drive');
+      } else if (driveError) {
+        flashCopy(`Saved locally (Drive: ${driveError})`);
+      } else if (fileStorageId) {
+        flashCopy('Saved locally (connect Google Drive for cloud file sync)');
+      }
+
+      setDocTitle('');
+      setDocExpiry('');
+      setDocRef('');
+      setDocTags('');
+      setDocNotes('');
+      setDocFileName(undefined);
+      setDocFileType(undefined);
+      setDocFileSize(undefined);
+      setDocFileDataUrl(undefined);
+      setAddDocModal(false);
+    } finally {
+      setSavingDoc(false);
     }
-
-    addVaultDoc({
-      title: docTitle,
-      category: docCategory,
-      holder: docHolder.trim() || 'Self',
-      expiryOrRenewal: docExpiry.trim() || 'No expiry',
-      refNumber: docRef.trim() || '—',
-      notes: docNotes.trim() || 'Stored in Vault',
-      tags: docTags
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean),
-      fileName: docFileName,
-      fileType: docFileType,
-      fileSizeBytes: docFileSize,
-      fileStorageId,
-      // Do not store large binary payloads in localStorage when IndexedDB succeeded
-      fileDataUrl: fileStorageId ? undefined : docFileDataUrl,
-    });
-
-    setDocTitle('');
-    setDocExpiry('');
-    setDocRef('');
-    setDocTags('');
-    setDocNotes('');
-    setDocFileName(undefined);
-    setDocFileType(undefined);
-    setDocFileSize(undefined);
-    setDocFileDataUrl(undefined);
-    setAddDocModal(false);
   };
 
   const openDocPreview = async (doc: VaultDocument) => {
     setPreviewDoc(doc);
     setPreviewDataUrl(doc.fileDataUrl);
-    if (doc.fileStorageId) {
+    setPreviewNeedsDriveAuth(false);
+    setPreviewError(null);
+    if (doc.fileStorageId || doc.driveFileId) {
       setLoadingPreview(true);
       try {
-        const stored = await getVaultFile(doc.fileStorageId);
-        if (stored?.dataUrl) {
-          setPreviewDataUrl(stored.dataUrl);
+        const res = await loadCachedOrDriveFile({
+          storageId: doc.fileStorageId,
+          fileName: doc.fileName || doc.title,
+          fileType: doc.fileType || 'application/octet-stream',
+          inlineDataUrl: doc.fileDataUrl,
+          driveFileId: doc.driveFileId,
+        });
+        if (res.dataUrl) {
+          setPreviewDataUrl(res.dataUrl);
+        } else {
+          setPreviewNeedsDriveAuth(Boolean(res.needsGoogleAuth));
+          setPreviewError(res.error ?? null);
         }
       } catch {
-        // ignore read error
+        setPreviewError('Failed to load document.');
       } finally {
         setLoadingPreview(false);
       }
+    }
+  };
+
+  const handleConnectDriveAndReloadPreview = async () => {
+    const authRes = await connectGoogleCalendarOAuth();
+    if (!authRes.ok) {
+      setPreviewError(authRes.error ?? 'Google sign-in failed.');
+      return;
+    }
+    flashCopy('Google Drive connected');
+    if (previewDoc) {
+      // Wait a tick for googleAccessToken state to update, then reload
+      window.setTimeout(() => {
+        void openDocPreview(previewDoc);
+      }, 150);
+    }
+  };
+
+  const handleSyncAllDocsToDrive = async () => {
+    if (driveSyncingAll) return;
+    if (!googleAccessToken) {
+      const authRes = await connectGoogleCalendarOAuth();
+      if (!authRes.ok) {
+        flashCopy(authRes.error ?? 'Set Google OAuth Client ID in Connected Apps first');
+        return;
+      }
+      flashCopy('Google connected — click Sync to Drive again');
+      return;
+    }
+    setDriveSyncingAll(true);
+    try {
+      const res = await syncLocalFilesToDrive();
+      if (res.uploaded > 0) {
+        flashCopy(`Uploaded ${res.uploaded} file(s) to Google Drive`);
+      } else if (res.failed > 0) {
+        flashCopy(`Drive sync had ${res.failed} error(s)`);
+      } else {
+        flashCopy('All local files are already synced to Google Drive');
+      }
+    } finally {
+      setDriveSyncingAll(false);
     }
   };
 
@@ -780,21 +858,45 @@ export function VaultView() {
       {/* TAB 2: DOCUMENTS & STATEMENTS */}
       {activeTab === 'documents' && (
         <div className="space-y-3">
-          <div className="flex flex-wrap gap-1.5">
-            {['All', ...state.vaultDocumentCategories].map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setDocCategoryFilter(cat)}
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                  docCategoryFilter === cat
-                    ? 'bg-[#111827] text-white'
-                    : 'border border-[#E5E7EB] bg-white text-[#6B7280] hover:text-[#111827]'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {['All', ...state.vaultDocumentCategories].map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setDocCategoryFilter(cat)}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                    docCategoryFilter === cat
+                      ? 'bg-[#111827] text-white'
+                      : 'border border-[#E5E7EB] bg-white text-[#6B7280] hover:text-[#111827]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={driveSyncingAll}
+              onClick={() => void handleSyncAllDocsToDrive()}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
+                googleAccessToken
+                  ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
+                  : 'border-[#E5E7EB] bg-white text-[#374151] hover:bg-[#F9FAFB]'
+              } disabled:opacity-50`}
+            >
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: googleAccessToken ? '#10B981' : '#9CA3AF' }}
+              />
+              <span>
+                {driveSyncingAll
+                  ? 'Syncing to Drive...'
+                  : googleAccessToken
+                    ? 'Drive Active · Sync Local Files'
+                    : 'Connect Google Drive'}
+              </span>
+            </button>
           </div>
 
           {viewLayout === 'list' ? (
@@ -822,6 +924,11 @@ export function VaultView() {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
+                    {doc.driveFileId && (
+                      <span className="hidden rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-semibold text-[#1D4ED8] sm:inline">
+                        Drive
+                      </span>
+                    )}
                     <span className="hidden rounded-md bg-[#FAFAFA] px-2 py-0.5 text-[10.5px] font-medium text-[#059669] sm:inline">
                       {doc.fileName
                         ? `${doc.fileName}${doc.fileSizeBytes ? ` (${formatBytes(doc.fileSizeBytes)})` : ''}`
@@ -907,8 +1014,13 @@ export function VaultView() {
                   </div>
 
                   <div className="mt-2.5 flex items-center justify-between border-t border-[#F3F4F6] pt-2">
-                    <span className="text-[10.5px] text-[#9CA3AF] tabular-nums">
-                      {doc.uploadedAt ?? 'Recently'}
+                    <span className="flex items-center gap-1.5 text-[10.5px] text-[#9CA3AF] tabular-nums">
+                      <span>{doc.uploadedAt ?? 'Recently'}</span>
+                      {doc.driveFileId && (
+                        <span className="rounded-full bg-[#EFF6FF] px-1.5 py-0.2 text-[9.5px] font-semibold text-[#1D4ED8]">
+                          Drive
+                        </span>
+                      )}
                     </span>
                     <button
                       type="button"
@@ -1407,9 +1519,10 @@ export function VaultView() {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-[#111827] px-4 py-2 text-[12.5px] font-medium text-white"
+              disabled={savingDoc}
+              className="rounded-lg bg-[#111827] px-4 py-2 text-[12.5px] font-medium text-white disabled:opacity-50"
             >
-              Save to Vault
+              {savingDoc ? 'Saving...' : 'Save to Vault'}
             </button>
           </div>
         </form>
@@ -1454,6 +1567,29 @@ export function VaultView() {
                   Attached file: <strong>{previewDoc.fileName}</strong>
                 </div>
               )
+            ) : previewNeedsDriveAuth ? (
+              <div className="space-y-2.5 rounded-lg border border-dashed border-[#C7D2FE] bg-[#EEF2FF]/60 p-5 text-center text-[12.5px] text-[#374151]">
+                <p className="font-medium text-[#111827]">
+                  This file is stored in your Google Drive.
+                </p>
+                <p className="text-[11.5px] text-[#6B7280]">
+                  Sign in once on this device to fetch and cache it locally for instant access.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleConnectDriveAndReloadPreview()}
+                  className="rounded-lg bg-[#4F46E5] px-4 py-1.5 text-[12px] font-medium text-white hover:bg-[#4338CA]"
+                >
+                  Connect Google Drive &amp; Load File
+                </button>
+                {previewError && (
+                  <p className="text-[11px] text-red-600">{previewError}</p>
+                )}
+              </div>
+            ) : previewError ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-center text-[12px] text-red-700">
+                {previewError}
+              </div>
             ) : (
               <div className="rounded-lg border border-dashed border-[#D1D5DB] bg-[#FAFAFA] p-5 text-center text-[12.5px] text-[#6B7280]">
                 Details only — attach a PDF or image to save the file here.
@@ -1469,7 +1605,17 @@ export function VaultView() {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
+              {previewDoc.driveWebViewLink && (
+                <a
+                  href={previewDoc.driveWebViewLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 py-1.5 text-[12px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
+                >
+                  Open in Drive ↗
+                </a>
+              )}
               {previewDataUrl && previewDoc.fileName && (
                 <a
                   href={previewDataUrl}

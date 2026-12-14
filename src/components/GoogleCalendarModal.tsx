@@ -31,6 +31,7 @@ export function GoogleCalendarModal({ open, onClose }: GoogleCalendarModalProps)
     fetchGoogleCalendarNow,
     importIcsEventsText,
     syncAllPendingNotificationsToGoogle,
+    syncLocalFilesToDrive,
   } = useCadence();
 
   const cfg = state.googleCalendarConfig ?? {
@@ -109,6 +110,21 @@ export function GoogleCalendarModal({ open, onClose }: GoogleCalendarModalProps)
     }
   };
 
+  const handleSyncDriveFiles = async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    const res = await syncLocalFilesToDrive();
+    setBusy(false);
+    setStatusMsg({
+      ok: res.ok,
+      text: res.error
+        ? res.error
+        : res.uploaded > 0
+          ? `Uploaded ${res.uploaded} file(s) to Google Drive (VeeOS Files).`
+          : 'All local Vault & Note files are already synced to Google Drive.',
+    });
+  };
+
   const handleIcsUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -173,10 +189,10 @@ export function GoogleCalendarModal({ open, onClose }: GoogleCalendarModalProps)
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-[13px] font-semibold text-[#111827]">
-                1. Connect Google Calendar API (2-Way Sync)
+                1. Connect Google Calendar &amp; Drive API
               </div>
               <p className="text-[11.5px] text-[#6B7280]">
-                Fetch events into VeeOS and send real Google popup/email reminders.
+                Sync Calendar events/reminders and back up Vault &amp; Note files to Google Drive (VeeOS Files).
               </p>
             </div>
             <span
@@ -249,6 +265,15 @@ export function GoogleCalendarModal({ open, onClose }: GoogleCalendarModalProps)
               className="rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12px] font-medium text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-50"
             >
               Send Notifications ({pendingPushCount})
+            </button>
+
+            <button
+              type="button"
+              disabled={busy || !googleAccessToken}
+              onClick={() => void handleSyncDriveFiles()}
+              className="rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1.5 text-[12px] font-medium text-[#4338CA] hover:bg-[#E0E7FF] disabled:opacity-50"
+            >
+              Sync Files to Drive
             </button>
 
             {googleAccessToken && (

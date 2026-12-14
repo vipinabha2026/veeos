@@ -58,8 +58,11 @@ declare global {
 }
 
 const GIS_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
-const GCAL_SCOPES =
-  'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly';
+export const GOOGLE_OAUTH_SCOPES = [
+  'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/drive.file',
+].join(' ');
 
 let gisPromise: Promise<void> | null = null;
 
@@ -99,7 +102,8 @@ export function loadGoogleIdentityScript(): Promise<void> {
 }
 
 export async function requestGoogleAccessToken(
-  clientId: string
+  clientId: string,
+  scopes: string = GOOGLE_OAUTH_SCOPES
 ): Promise<GoogleTokenResult> {
   const trimmed = clientId.trim();
   if (!trimmed) {
@@ -114,7 +118,7 @@ export async function requestGoogleAccessToken(
   return new Promise<GoogleTokenResult>((resolve, reject) => {
     const tokenClient = oauth2.initTokenClient({
       client_id: trimmed,
-      scope: GCAL_SCOPES,
+      scope: scopes,
       callback: (resp) => {
         if (resp.error || !resp.access_token) {
           reject(

@@ -361,6 +361,8 @@ export interface GoogleCalendarConfig {
   defaultNotifyMethod: 'popup' | 'email' | 'both';
   lastFetchedAt?: string;
   browserNotificationsEnabled?: boolean;
+  driveFolderId?: string;
+  driveAutoSync?: boolean;
 }
 
 export interface AppIntegration {
@@ -409,6 +411,8 @@ export interface VaultDocument {
   fileSizeBytes?: number;
   fileStorageId?: string;
   fileDataUrl?: string;
+  driveFileId?: string;
+  driveWebViewLink?: string;
   uploadedAt?: string;
 }
 
@@ -618,6 +622,17 @@ export interface NoteAudioClip {
   createdAt: string;
   mimeType: string;
   transcript?: string;
+  driveFileId?: string;
+}
+
+export interface NoteAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes?: number;
+  driveFileId?: string;
+  driveWebViewLink?: string;
+  createdAt: string;
 }
 
 export interface CadenceNote {
@@ -637,6 +652,7 @@ export interface CadenceNote {
   sharedWithPartner?: boolean;
   checklist?: NoteChecklistItem[];
   audioClips?: NoteAudioClip[];
+  attachments?: NoteAttachment[];
   createdAt: string;
   updatedAt: string;
 }
