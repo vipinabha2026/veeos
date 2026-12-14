@@ -299,6 +299,46 @@ export function GoogleCalendarModal({ open, onClose }: GoogleCalendarModalProps)
             )}
           </div>
 
+          {/* Optional 1-Time Permanent Zero-Popup Refresh Worker */}
+          <details className="pt-1 text-[11.5px]">
+            <summary className="flex cursor-pointer items-center justify-between font-medium text-[#4F46E5]">
+              <span>1-Time Permanent Sync Setup (Zero Popups Across PCs)</span>
+              {cfg.oauthRefreshToken && (
+                <span className="rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[10px] font-semibold text-[#15803D]">
+                  Refresh Token Saved
+                </span>
+              )}
+            </summary>
+            <div className="mt-2 space-y-2 rounded-xl border border-[#E5E7EB] bg-white p-3">
+              <p className="text-[11px] leading-relaxed text-[#6B7280]">
+                Deploy <code className="rounded bg-[#F3F4F6] px-1">cloudflare/google-oauth-worker.js</code> on Cloudflare Workers with <code className="rounded bg-[#F3F4F6] px-1">GOOGLE_CLIENT_ID</code> &amp; <code className="rounded bg-[#F3F4F6] px-1">GOOGLE_CLIENT_SECRET</code>, paste its URL below, and click <strong>Sign In with Google</strong> once. After that, tokens refresh silently forever on every PC with zero popups.
+              </p>
+              <input
+                type="url"
+                value={cfg.oauthProxyUrl ?? ''}
+                onChange={(e) =>
+                  updateGoogleCalendarConfig({ oauthProxyUrl: e.target.value })
+                }
+                placeholder="https://veeos-google-oauth.your-name.workers.dev"
+                className="w-full rounded-lg border border-[#E5E7EB] bg-[#FAFAFC] px-2.5 py-1.5 text-[12px] text-[#111827] focus:border-[#4F46E5] focus:outline-none"
+              />
+              {cfg.oauthRefreshToken && (
+                <div className="flex items-center justify-between text-[11px] text-[#059669]">
+                  <span>Permanent refresh token stored in your database.</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateGoogleCalendarConfig({ oauthRefreshToken: undefined })
+                    }
+                    className="font-medium text-[#6B7280] hover:text-red-600"
+                  >
+                    Clear Token
+                  </button>
+                </div>
+              )}
+            </div>
+          </details>
+
           {/* Optional Direct Access Token for quick testing */}
           <details className="pt-1 text-[11.5px]">
             <summary className="cursor-pointer font-medium text-[#4F46E5]">

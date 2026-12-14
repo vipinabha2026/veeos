@@ -4,12 +4,15 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 import type { EncryptedVaultPayload } from '../utils/cryptoVault';
 import {
+  exchangeGoogleAuthCodeViaProxy,
   fetchGoogleCalendarEvents,
   fetchIcsFromUrl,
   GOOGLE_OAUTH_SCOPES,
   parseIcsEvents,
   pushEventToGoogleCalendar,
+  refreshGoogleAccessTokenViaProxy,
   requestGoogleAccessToken,
+  requestGoogleAuthCode,
   sendBrowserNotification,
 } from '../utils/googleCalendarSync';
 import {
@@ -1237,7 +1240,8 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
               }
             : localGcalCfg;
 
-          // Restore valid Google OAuth token synced from database across PCs
+          // Restore valid Google OAuth token synced from database across PCs,
+          // OR refresh silently via configured Worker proxy (NEVER open an unrequested browser popup).
           if (
             mergedGcal?.oauthAccessToken &&
             (!mergedGcal.oauthExpiresAt || mergedGcal.oauthExpiresAt > Date.now() + 30_000)
@@ -1254,27 +1258,14 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
             } catch {
               // ignore
             }
-          } else if (mergedGcal?.clientId && mergedGcal?.driveFolderId) {
-            // Silently attempt Google token refresh without forcing a consent prompt if session is expired
-            void requestGoogleAccessToken(
-              mergedGcal.clientId,
-              GOOGLE_OAUTH_SCOPES,
-              true
+          } else if (mergedGcal?.oauthProxyUrl && mergedGcal?.oauthRefreshToken) {
+            void refreshGoogleAccessTokenViaProxy(
+              mergedGcal.oauthProxyUrl,
+              mergedGcal.oauthRefreshToken
             )
               .then((res) => {
                 if (!cancelled && res.accessToken) {
-                  setGoogleAccessTokenState(res.accessToken);
-                  try {
-                    localStorage.setItem(
-                      'veeos_google_token_v2',
-                      JSON.stringify({
-                        token: res.accessToken,
-                        expiresAt: Date.now() + res.expiresInSec * 1000,
-                      })
-                    );
-                  } catch {
-                    // ignore
-                  }
+                  setGoogleAccessToken(res.accessToken, res.expiresInSec);
                 }
               })
               .catch(() => {});
@@ -3470,8 +3461,38 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     ok: boolean;
     error?: string;
   }> => {
-    const clientId = state.googleCalendarConfig?.clientId?.trim() ?? '';
+    const cfg = state.googleCalendarConfig;
+    const clientId = cfg?.clientId?.trim() ?? '';
+    const proxyUrl = cfg?.oauthProxyUrl?.trim() ?? '';
     try {
+      if (proxyUrl) {
+        if (cfg?.oauthRefreshToken) {
+          try {
+            const refreshed = await refreshGoogleAccessTokenViaProxy(
+              proxyUrl,
+              cfg.oauthRefreshToken
+            );
+            setGoogleAccessToken(refreshed.accessToken, refreshed.expiresInSec);
+            syncIntegration('int-gcal', 'Google OAuth Connected (Permanent)');
+            void syncLocalFilesToDrive(refreshed.accessToken);
+            return { ok: true };
+          } catch {
+            // Fall through to one-time consent code flow if refresh token was revoked
+          }
+        }
+        const code = await requestGoogleAuthCode(clientId, GOOGLE_OAUTH_SCOPES);
+        const exchanged = await exchangeGoogleAuthCodeViaProxy(proxyUrl, code);
+        if (exchanged.refreshToken) {
+          updateGoogleCalendarConfig({
+            oauthRefreshToken: exchanged.refreshToken,
+          });
+        }
+        setGoogleAccessToken(exchanged.accessToken, exchanged.expiresInSec);
+        syncIntegration('int-gcal', 'Google OAuth Connected (Permanent)');
+        void syncLocalFilesToDrive(exchanged.accessToken);
+        return { ok: true };
+      }
+
       const res = await requestGoogleAccessToken(clientId);
       setGoogleAccessToken(res.accessToken, res.expiresInSec);
       syncIntegration('int-gcal', 'Google OAuth Connected');

@@ -34,6 +34,10 @@ interface GoogleTokenClient {
   requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
 }
 
+interface GoogleCodeClient {
+  requestCode: () => void;
+}
+
 interface GoogleAccountsOAuth2 {
   initTokenClient: (config: {
     client_id: string;
@@ -45,6 +49,18 @@ interface GoogleAccountsOAuth2 {
       error_description?: string;
     }) => void;
   }) => GoogleTokenClient;
+  initCodeClient?: (config: {
+    client_id: string;
+    scope: string;
+    ux_mode?: 'popup' | 'redirect';
+    access_type?: string;
+    prompt?: string;
+    callback: (resp: {
+      code?: string;
+      error?: string;
+      error_description?: string;
+    }) => void;
+  }) => GoogleCodeClient;
 }
 
 declare global {
@@ -137,6 +153,108 @@ export async function requestGoogleAccessToken(
     });
     tokenClient.requestAccessToken({ prompt: silent ? '' : 'consent' });
   });
+}
+
+export async function requestGoogleAuthCode(
+  clientId: string,
+  scopes: string = GOOGLE_OAUTH_SCOPES
+): Promise<string> {
+  const trimmed = clientId.trim();
+  if (!trimmed) {
+    throw new Error('Enter your Google OAuth Client ID first.');
+  }
+  await loadGoogleIdentityScript();
+  const oauth2 = window.google?.accounts?.oauth2;
+  const initCodeClient = oauth2?.initCodeClient;
+  if (!initCodeClient) {
+    throw new Error('Google Code Client did not initialize.');
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    const codeClient = initCodeClient({
+      client_id: trimmed,
+      scope: scopes,
+      ux_mode: 'popup',
+      access_type: 'offline',
+      prompt: 'consent',
+      callback: (resp) => {
+        if (resp.error || !resp.code) {
+          reject(
+            new Error(
+              resp.error_description || resp.error || 'Google sign-in cancelled.'
+            )
+          );
+          return;
+        }
+        resolve(resp.code);
+      },
+    });
+    codeClient.requestCode();
+  });
+}
+
+export async function exchangeGoogleAuthCodeViaProxy(
+  proxyUrl: string,
+  code: string
+): Promise<{
+  accessToken: string;
+  expiresInSec: number;
+  refreshToken?: string;
+}> {
+  const cleanUrl = proxyUrl.trim().replace(/\/+$/, '');
+  const resp = await fetch(`${cleanUrl}/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, redirect_uri: 'postmessage' }),
+  });
+  const data = (await resp.json().catch(() => null)) as {
+    access_token?: string;
+    expires_in?: number;
+    refresh_token?: string;
+    error?: string;
+    error_description?: string;
+  } | null;
+  if (!resp.ok || !data?.access_token) {
+    throw new Error(
+      data?.error_description ||
+        data?.error ||
+        `Token exchange failed (HTTP ${resp.status})`
+    );
+  }
+  return {
+    accessToken: data.access_token,
+    expiresInSec: Number(data.expires_in) || 3500,
+    refreshToken: data.refresh_token,
+  };
+}
+
+export async function refreshGoogleAccessTokenViaProxy(
+  proxyUrl: string,
+  refreshToken: string
+): Promise<{ accessToken: string; expiresInSec: number }> {
+  const cleanUrl = proxyUrl.trim().replace(/\/+$/, '');
+  const resp = await fetch(`${cleanUrl}/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  const data = (await resp.json().catch(() => null)) as {
+    access_token?: string;
+    expires_in?: number;
+    error?: string;
+    error_description?: string;
+  } | null;
+  if (!resp.ok || !data?.access_token) {
+    throw new Error(
+      data?.error_description ||
+        data?.error ||
+        `Token refresh failed (HTTP ${resp.status})`
+    );
+  }
+  return {
+    accessToken: data.access_token,
+    expiresInSec: Number(data.expires_in) || 3500,
+  };
 }
 
 function pad2(n: number): string {

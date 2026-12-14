@@ -365,6 +365,8 @@ export interface GoogleCalendarConfig {
   driveAutoSync?: boolean;
   oauthAccessToken?: string;
   oauthExpiresAt?: number;
+  oauthRefreshToken?: string;
+  oauthProxyUrl?: string;
 }
 
 export interface AppIntegration {
