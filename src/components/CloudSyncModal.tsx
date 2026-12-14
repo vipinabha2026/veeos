@@ -67,7 +67,7 @@ export function CloudSyncModal({ open, onClose }: CloudSyncModalProps) {
               Supabase Cloud Sync
             </h2>
             <p className="mt-0.5 text-xs text-[#6B7280]">
-              Sync your VeeOS workspace across devices for free.
+              Syncs tasks, notes, images, voice memos, Vault files, AI API key &amp; Google Drive config across all PCs automatically.
             </p>
           </div>
           <button

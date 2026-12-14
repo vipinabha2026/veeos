@@ -363,6 +363,8 @@ export interface GoogleCalendarConfig {
   browserNotificationsEnabled?: boolean;
   driveFolderId?: string;
   driveAutoSync?: boolean;
+  oauthAccessToken?: string;
+  oauthExpiresAt?: number;
 }
 
 export interface AppIntegration {
@@ -623,6 +625,8 @@ export interface NoteAudioClip {
   mimeType: string;
   transcript?: string;
   driveFileId?: string;
+  cloudSynced?: boolean;
+  inlineDataUrl?: string;
 }
 
 export interface NoteAttachment {
@@ -632,6 +636,8 @@ export interface NoteAttachment {
   sizeBytes?: number;
   driveFileId?: string;
   driveWebViewLink?: string;
+  cloudSynced?: boolean;
+  inlineDataUrl?: string;
   createdAt: string;
 }
 

@@ -139,7 +139,8 @@ export function SettingsView({
   const [anchorMode, setAnchorMode] = useState<AppMode>('office');
 
   const [newLatePresetInput, setNewLatePresetInput] = useState('');
-  const [apiKeyInput, setApiKeyInput] = useState(state.geminiApiKey ?? '');
+  const [apiKeyDraft, setApiKeyDraft] = useState<string | null>(null);
+  const effectiveApiKeyInput = apiKeyDraft ?? state.geminiApiKey ?? '';
   const [showKey, setShowKey] = useState(false);
   const [soundEnabledState, setSoundEnabledState] = useState<boolean>(() =>
     isSoundEnabled()
@@ -2489,16 +2490,30 @@ export function SettingsView({
               </section>
 
               <section className="rounded-[20px] border border-[#E5E7E0] bg-white p-6">
-                <h2 className="text-[14.5px] font-semibold text-[#18191B]">
-                  Gemini AI Assistant Key
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-[14.5px] font-semibold text-[#18191B]">
+                      AI Assistant API Key
+                    </h2>
+                    <p className="mt-0.5 text-[11.5px] text-[#6C6E68]">
+                      Automatically saved to your Supabase database when Cloud Sync is signed in so you never have to re-enter it on other PCs.
+                    </p>
+                  </div>
+                  {state.geminiApiKey && (
+                    <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[10.5px] font-medium text-[#047857]">
+                      Saved &amp; Synced
+                    </span>
+                  )}
+                </div>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    setGeminiApiKey(apiKeyInput);
+                    const trimmedKey = effectiveApiKeyInput.trim();
+                    setGeminiApiKey(trimmedKey);
+                    setApiKeyDraft(null);
                     flash(
-                      apiKeyInput.trim()
-                        ? 'Gemini API key saved.'
+                      trimmedKey
+                        ? 'API key saved locally & queued for cloud sync.'
                         : 'Cleared API key.'
                     );
                   }}
@@ -2506,8 +2521,8 @@ export function SettingsView({
                 >
                   <input
                     type={showKey ? 'text' : 'password'}
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    value={effectiveApiKeyInput}
+                    onChange={(e) => setApiKeyDraft(e.target.value)}
                     placeholder="AIzaSy..."
                     className="min-w-0 flex-1 rounded-full border border-[#E5E7E0] bg-[#FAFBF8] px-4 py-2 text-[13px]"
                   />

@@ -1,8 +1,15 @@
 import { getVaultFile, saveVaultFile, type StoredVaultFile } from './indexedDbFiles';
+import { downloadFileFromSupabaseCloud } from './supabaseFiles';
 
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
 const DEFAULT_FOLDER_NAME = 'VeeOS Files';
+
+export function getDriveFolderUrl(folderId?: string): string | undefined {
+  return folderId
+    ? `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`
+    : undefined;
+}
 
 export interface DriveUploadResult {
   driveFileId: string;
@@ -12,7 +19,7 @@ export interface DriveUploadResult {
 
 export interface ResolveCachedFileResult {
   dataUrl?: string;
-  source: 'indexeddb' | 'drive' | 'missing';
+  source: 'indexeddb' | 'supabase' | 'drive' | 'missing';
   needsGoogleAuth?: boolean;
   error?: string;
 }
@@ -216,8 +223,19 @@ export async function resolveFileWithCache(params: {
   inlineDataUrl?: string;
   driveFileId?: string;
   googleAccessToken: string | null;
+  userId?: string;
 }): Promise<ResolveCachedFileResult> {
   if (params.inlineDataUrl) {
+    if (params.storageId) {
+      void saveVaultFile({
+        id: params.storageId,
+        fileName: params.fileName,
+        fileType: params.fileType || 'application/octet-stream',
+        dataUrl: params.inlineDataUrl,
+        sizeBytes: params.inlineDataUrl.length,
+        savedAt: new Date().toISOString(),
+      }).catch(() => {});
+    }
     return { dataUrl: params.inlineDataUrl, source: 'indexeddb' };
   }
 
@@ -228,7 +246,19 @@ export async function resolveFileWithCache(params: {
         return { dataUrl: cached.dataUrl, source: 'indexeddb' };
       }
     } catch {
-      // ignore IndexedDB read error and try Drive
+      // ignore IndexedDB read error and try cloud backups
+    }
+
+    // Try Supabase cloud files (`veeos-files` bucket or `user_files` table)
+    if (params.userId) {
+      const cloudUrl = await downloadFileFromSupabaseCloud(
+        params.userId,
+        params.storageId,
+        { fileName: params.fileName, fileType: params.fileType }
+      );
+      if (cloudUrl) {
+        return { dataUrl: cloudUrl, source: 'supabase' };
+      }
     }
   }
 

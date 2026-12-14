@@ -6,6 +6,7 @@ import type { EncryptedVaultPayload } from '../utils/cryptoVault';
 import {
   fetchGoogleCalendarEvents,
   fetchIcsFromUrl,
+  GOOGLE_OAUTH_SCOPES,
   parseIcsEvents,
   pushEventToGoogleCalendar,
   requestGoogleAccessToken,
@@ -24,6 +25,12 @@ import {
   uploadFileToDrive,
   type ResolveCachedFileResult,
 } from '../utils/googleDriveSync';
+import {
+  deleteFileFromSupabaseCloud,
+  downloadFileFromSupabaseCloud,
+  optimizeFileRecord,
+  uploadFileToSupabaseCloud,
+} from '../utils/supabaseFiles';
 import {
   appModeToZone,
   energyLevelToRequired,
@@ -496,6 +503,10 @@ interface CadenceContextValue {
     driveFileId?: string;
     driveWebViewLink?: string;
     driveError?: string;
+    cloudSynced?: boolean;
+    inlineDataUrl?: string;
+    sizeBytes?: number;
+    fileType?: string;
   }>;
   loadCachedOrDriveFile: (params: {
     storageId?: string;
@@ -504,7 +515,7 @@ interface CadenceContextValue {
     inlineDataUrl?: string;
     driveFileId?: string;
   }) => Promise<ResolveCachedFileResult>;
-  syncLocalFilesToDrive: () => Promise<{
+  syncLocalFilesToDrive: (explicitToken?: string) => Promise<{
     ok: boolean;
     uploaded: number;
     failed: number;
@@ -905,13 +916,19 @@ function mergeWithSeed(parsed: Partial<CadenceState>): CadenceState {
     geminiApiKey: parsed.geminiApiKey,
     calendarReminders: rawCalendarReminders,
     upcomingEvents: normalizedUpcoming,
-    googleCalendarConfig: parsed.googleCalendarConfig ?? {
-      calendarId: 'primary',
-      autoPushWithNotification: true,
-      defaultNotifyMinutes: 15,
-      defaultNotifyMethod: 'popup',
-      browserNotificationsEnabled: false,
-    },
+    googleCalendarConfig: parsed.googleCalendarConfig
+      ? {
+          ...parsed.googleCalendarConfig,
+          clientId: parsed.googleCalendarConfig.clientId || getEnvGoogleClientId(),
+        }
+      : {
+          clientId: getEnvGoogleClientId(),
+          calendarId: 'primary',
+          autoPushWithNotification: true,
+          defaultNotifyMinutes: 15,
+          defaultNotifyMethod: 'popup',
+          browserNotificationsEnabled: false,
+        },
     integrations: Array.isArray(parsed.integrations)
       ? parsed.integrations
       : seed.integrations,
@@ -995,8 +1012,20 @@ function getEnvGeminiApiKey(): string | undefined {
   }
 }
 
+function getEnvGoogleClientId(): string | undefined {
+  try {
+    const val = (
+      import.meta as { env?: Record<string, string | undefined> }
+    ).env?.VITE_GOOGLE_CLIENT_ID;
+    return typeof val === 'string' && val.trim() ? val.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function loadInitialState(): CadenceState {
   const envKey = getEnvGeminiApiKey();
+  const envGoogleClientId = getEnvGoogleClientId();
   const savedKey = (() => {
     try {
       return localStorage.getItem(GEMINI_KEY_STORAGE) || envKey;
@@ -1007,7 +1036,22 @@ function loadInitialState(): CadenceState {
 
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...createSeedState(), geminiApiKey: savedKey };
+    if (!raw) {
+      const seed = createSeedState();
+      return {
+        ...seed,
+        geminiApiKey: savedKey,
+        googleCalendarConfig: {
+          calendarId: 'primary',
+          autoPushWithNotification: true,
+          defaultNotifyMinutes: 15,
+          defaultNotifyMethod: 'popup',
+          browserNotificationsEnabled: false,
+          ...(seed.googleCalendarConfig ?? {}),
+          clientId: seed.googleCalendarConfig?.clientId || envGoogleClientId,
+        },
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<CadenceState>;
     const merged = mergeWithSeed(parsed);
     return {
@@ -1050,11 +1094,18 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   const [lastDeleted, setLastDeleted] = useState<DeletedRecord | null>(null);
   const [googleAccessToken, setGoogleAccessTokenState] = useState<string | null>(() => {
     try {
-      const raw = sessionStorage.getItem('cadence_gcal_token_v1');
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as { token?: string; expiresAt?: number };
-      if (parsed.token && (!parsed.expiresAt || parsed.expiresAt > Date.now())) {
-        return parsed.token;
+      const raw =
+        localStorage.getItem('veeos_google_token_v2') ??
+        sessionStorage.getItem('cadence_gcal_token_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { token?: string; expiresAt?: number };
+        if (parsed.token && (!parsed.expiresAt || parsed.expiresAt > Date.now())) {
+          return parsed.token;
+        }
+      }
+      const cfg = state.googleCalendarConfig;
+      if (cfg?.oauthAccessToken && (!cfg.oauthExpiresAt || cfg.oauthExpiresAt > Date.now())) {
+        return cfg.oauthAccessToken;
       }
       return null;
     } catch {
@@ -1064,22 +1115,35 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   const notifiedRemindersRef = useRef<Set<string>>(new Set());
 
   const setGoogleAccessToken = (token: string | null, expiresInSec = 3500) => {
+    const expiresAt = token ? Date.now() + expiresInSec * 1000 : undefined;
     setGoogleAccessTokenState(token);
     try {
       if (token) {
-        sessionStorage.setItem(
-          'cadence_gcal_token_v1',
-          JSON.stringify({
-            token,
-            expiresAt: Date.now() + expiresInSec * 1000,
-          })
-        );
+        const serialized = JSON.stringify({
+          token,
+          expiresAt,
+        });
+        localStorage.setItem('veeos_google_token_v2', serialized);
+        sessionStorage.setItem('cadence_gcal_token_v1', serialized);
       } else {
+        localStorage.removeItem('veeos_google_token_v2');
         sessionStorage.removeItem('cadence_gcal_token_v1');
       }
     } catch {
       // ignore
     }
+    setState((prev) => ({
+      ...prev,
+      googleCalendarConfig: {
+        calendarId: 'primary',
+        autoPushWithNotification: true,
+        defaultNotifyMinutes: 15,
+        defaultNotifyMethod: 'popup',
+        ...(prev.googleCalendarConfig ?? {}),
+        oauthAccessToken: token ?? undefined,
+        oauthExpiresAt: expiresAt,
+      },
+    }));
   };
 
   const registerUndo = (label: string, restore: () => void) => {
@@ -1104,7 +1168,22 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
-      // Ignore storage quota errors
+      // Fallback: if inline media exceeds 5MB localStorage quota, strip inline payloads for localStorage copy
+      // (full binaries stay safely cached in IndexedDB + Supabase/Google Drive).
+      try {
+        const compact: CadenceState = {
+          ...state,
+          notes: state.notes.map((n) => ({
+            ...n,
+            audioClips: n.audioClips?.map((c) => ({ ...c, inlineDataUrl: undefined })),
+            attachments: n.attachments?.map((a) => ({ ...a, inlineDataUrl: undefined })),
+          })),
+          vaultDocs: state.vaultDocs.map((d) => ({ ...d, fileDataUrl: undefined })),
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+      } catch {
+        // Ignore storage quota errors
+      }
     }
   }, [state]);
 
@@ -1139,22 +1218,83 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
 
         if (data?.state && typeof data.state === 'object' && Object.keys(data.state).length > 0) {
           const localGeminiKey = latestStateRef.current.geminiApiKey;
+          const localGcalCfg = latestStateRef.current.googleCalendarConfig;
           const merged = mergeWithSeed(data.state as Partial<CadenceState>);
+          const resolvedGeminiKey = merged.geminiApiKey || localGeminiKey;
+          if (resolvedGeminiKey) {
+            try {
+              localStorage.setItem(GEMINI_KEY_STORAGE, resolvedGeminiKey);
+            } catch {
+              // ignore
+            }
+          }
+          const cloudGcal = merged.googleCalendarConfig;
+          const mergedGcal = cloudGcal
+            ? {
+                ...cloudGcal,
+                clientId: cloudGcal.clientId || localGcalCfg?.clientId,
+                driveFolderId: cloudGcal.driveFolderId || localGcalCfg?.driveFolderId,
+              }
+            : localGcalCfg;
+
+          // Restore valid Google OAuth token synced from database across PCs
+          if (
+            mergedGcal?.oauthAccessToken &&
+            (!mergedGcal.oauthExpiresAt || mergedGcal.oauthExpiresAt > Date.now() + 30_000)
+          ) {
+            setGoogleAccessTokenState(mergedGcal.oauthAccessToken);
+            try {
+              localStorage.setItem(
+                'veeos_google_token_v2',
+                JSON.stringify({
+                  token: mergedGcal.oauthAccessToken,
+                  expiresAt: mergedGcal.oauthExpiresAt,
+                })
+              );
+            } catch {
+              // ignore
+            }
+          } else if (mergedGcal?.clientId && mergedGcal?.driveFolderId) {
+            // Silently attempt Google token refresh without forcing a consent prompt if session is expired
+            void requestGoogleAccessToken(
+              mergedGcal.clientId,
+              GOOGLE_OAUTH_SCOPES,
+              true
+            )
+              .then((res) => {
+                if (!cancelled && res.accessToken) {
+                  setGoogleAccessTokenState(res.accessToken);
+                  try {
+                    localStorage.setItem(
+                      'veeos_google_token_v2',
+                      JSON.stringify({
+                        token: res.accessToken,
+                        expiresAt: Date.now() + res.expiresInSec * 1000,
+                      })
+                    );
+                  } catch {
+                    // ignore
+                  }
+                }
+              })
+              .catch(() => {});
+          }
+
           skipNextCloudSaveRef.current = true;
           setState({
             ...merged,
-            geminiApiKey: merged.geminiApiKey || localGeminiKey,
+            geminiApiKey: resolvedGeminiKey,
+            googleCalendarConfig: mergedGcal,
           });
           hydratedUserIdRef.current = user.id;
           setCloudSyncStatus('synced');
           setLastCloudSyncAt(data.updated_at ?? new Date().toISOString());
         } else {
-          // First time signing in: upload current local state to Supabase
-          const { geminiApiKey: _omitKey, ...stateForCloud } = latestStateRef.current;
+          // First time signing in: upload complete local state (including API keys & Drive config) to Supabase
           const { error: upsertErr } = await supabase
             .from('user_states')
             .upsert(
-              { user_id: user.id, state: stateForCloud },
+              { user_id: user.id, state: latestStateRef.current },
               { onConflict: 'user_id' }
             );
           if (cancelled) return;
@@ -1179,7 +1319,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user]);
 
-  // Debounced save to Supabase whenever state changes while signed in
+  // Debounced save to Supabase whenever state changes while signed in (includes API keys & Drive config)
   useEffect(() => {
     if (!supabase || !user) return;
     if (hydratedUserIdRef.current !== user.id) return;
@@ -1192,11 +1332,10 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     setCloudSyncStatus('syncing');
     const timer = window.setTimeout(async () => {
       try {
-        const { geminiApiKey: _omitKey, ...stateForCloud } = state;
         const { error } = await client
           .from('user_states')
           .upsert(
-            { user_id: user.id, state: stateForCloud },
+            { user_id: user.id, state },
             { onConflict: 'user_id' }
           );
         if (error) {
@@ -3336,6 +3475,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
       const res = await requestGoogleAccessToken(clientId);
       setGoogleAccessToken(res.accessToken, res.expiresInSec);
       syncIntegration('int-gcal', 'Google OAuth Connected');
+      void syncLocalFilesToDrive(res.accessToken);
       return { ok: true };
     } catch (err) {
       return {
@@ -3932,6 +4072,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     const doc = state.vaultDocs.find((d) => d.id === id);
     if (doc?.fileStorageId) {
       void deleteVaultFile(doc.fileStorageId).catch(() => {});
+      void deleteFileFromSupabaseCloud(user?.id, doc.fileStorageId).catch(() => {});
     }
     if (doc?.driveFileId && googleAccessToken) {
       void deleteFileFromDrive(googleAccessToken, doc.driveFileId).catch(() => {});
@@ -3945,17 +4086,27 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   const saveAndSyncFile: CadenceContextValue['saveAndSyncFile'] = async (
     record
   ) => {
-    await saveVaultFile(record).catch(() => {});
+    const optimized = await optimizeFileRecord(record);
+    await saveVaultFile(optimized).catch(() => {});
+
+    const cloudRes = await uploadFileToSupabaseCloud(user?.id, optimized);
+
     const autoSyncEnabled = state.googleCalendarConfig?.driveAutoSync !== false;
     if (!googleAccessToken || !autoSyncEnabled) {
-      return {};
+      return {
+        cloudSynced: cloudRes.cloudSynced,
+        inlineDataUrl: cloudRes.inlineDataUrl,
+        sizeBytes: optimized.sizeBytes,
+        fileType: optimized.fileType,
+      };
     }
+
     try {
       const uploaded = await uploadFileToDrive({
         accessToken: googleAccessToken,
-        fileName: record.fileName,
-        mimeType: record.fileType || 'application/octet-stream',
-        dataUrl: record.dataUrl,
+        fileName: optimized.fileName,
+        mimeType: optimized.fileType || 'application/octet-stream',
+        dataUrl: optimized.dataUrl,
         folderId: state.googleCalendarConfig?.driveFolderId,
       });
       if (
@@ -3967,26 +4118,53 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
       return {
         driveFileId: uploaded.driveFileId,
         driveWebViewLink: uploaded.driveWebViewLink,
+        cloudSynced: cloudRes.cloudSynced,
+        // Avoid duplicating large payload inline once safely stored in Drive
+        inlineDataUrl: cloudRes.cloudSynced ? undefined : cloudRes.inlineDataUrl,
+        sizeBytes: optimized.sizeBytes,
+        fileType: optimized.fileType,
       };
     } catch (err) {
+      const errMsg =
+        err instanceof Error ? err.message : 'Google Drive upload failed';
+      if (/(invalid credentials|401|insufficient|unauthorized|scope)/i.test(errMsg)) {
+        setGoogleAccessToken(null);
+      }
       return {
-        driveError:
-          err instanceof Error ? err.message : 'Google Drive upload failed',
+        driveError: errMsg,
+        cloudSynced: cloudRes.cloudSynced,
+        inlineDataUrl: cloudRes.inlineDataUrl,
+        sizeBytes: optimized.sizeBytes,
+        fileType: optimized.fileType,
       };
     }
   };
 
   const loadCachedOrDriveFile: CadenceContextValue['loadCachedOrDriveFile'] =
     async (params) => {
-      return resolveFileWithCache({
+      const res = await resolveFileWithCache({
         ...params,
         googleAccessToken,
+        userId: user?.id,
       });
+      if (
+        res.error &&
+        /(invalid credentials|401|insufficient|unauthorized|scope)/i.test(res.error)
+      ) {
+        setGoogleAccessToken(null);
+        return {
+          ...res,
+          needsGoogleAuth: Boolean(params.driveFileId),
+          error: 'Google Drive session expired — click Connect Google Drive to reload.',
+        };
+      }
+      return res;
     };
 
   const syncLocalFilesToDrive: CadenceContextValue['syncLocalFilesToDrive'] =
-    async () => {
-      if (!googleAccessToken) {
+    async (explicitToken?: string) => {
+      const activeToken = explicitToken ?? googleAccessToken;
+      if (!activeToken) {
         return {
           ok: false,
           uploaded: 0,
@@ -4004,11 +4182,21 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         if (!dataUrl && doc.fileStorageId) {
           const cached = await getVaultFile(doc.fileStorageId).catch(() => undefined);
           dataUrl = cached?.dataUrl;
+          if (!dataUrl && user?.id) {
+            dataUrl = await downloadFileFromSupabaseCloud(
+              user.id,
+              doc.fileStorageId,
+              {
+                fileName: doc.fileName || doc.title,
+                fileType: doc.fileType || 'application/octet-stream',
+              }
+            );
+          }
         }
         if (!dataUrl || !doc.fileName) continue;
         try {
           const res = await uploadFileToDrive({
-            accessToken: googleAccessToken,
+            accessToken: activeToken,
             fileName: doc.fileName,
             mimeType: doc.fileType || 'application/octet-stream',
             dataUrl,
@@ -4029,13 +4217,20 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         for (const clip of note.audioClips ?? []) {
           if (clip.driveFileId) continue;
           const cached = await getVaultFile(clip.id).catch(() => undefined);
-          if (!cached?.dataUrl) continue;
+          let dataUrl = clip.inlineDataUrl ?? cached?.dataUrl;
+          if (!dataUrl && user?.id) {
+            dataUrl = await downloadFileFromSupabaseCloud(user.id, clip.id, {
+              fileName: `${clip.label}.webm`,
+              fileType: clip.mimeType || 'audio/webm',
+            });
+          }
+          if (!dataUrl) continue;
           try {
             const res = await uploadFileToDrive({
-              accessToken: googleAccessToken,
-              fileName: cached.fileName || `${clip.label}.webm`,
+              accessToken: activeToken,
+              fileName: cached?.fileName || `${clip.label}.webm`,
               mimeType: clip.mimeType || 'audio/webm',
-              dataUrl: cached.dataUrl,
+              dataUrl,
               folderId,
             });
             folderId = res.folderId;
@@ -4063,13 +4258,20 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         for (const att of note.attachments ?? []) {
           if (att.driveFileId) continue;
           const cached = await getVaultFile(att.id).catch(() => undefined);
-          if (!cached?.dataUrl) continue;
+          let dataUrl = att.inlineDataUrl ?? cached?.dataUrl;
+          if (!dataUrl && user?.id) {
+            dataUrl = await downloadFileFromSupabaseCloud(user.id, att.id, {
+              fileName: att.fileName,
+              fileType: att.mimeType || 'application/octet-stream',
+            });
+          }
+          if (!dataUrl) continue;
           try {
             const res = await uploadFileToDrive({
-              accessToken: googleAccessToken,
+              accessToken: activeToken,
               fileName: att.fileName,
               mimeType: att.mimeType || 'application/octet-stream',
-              dataUrl: cached.dataUrl,
+              dataUrl,
               folderId,
             });
             folderId = res.folderId;
@@ -4561,6 +4763,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     const note = state.notes.find((n) => n.id === noteId);
     const clip = note?.audioClips?.find((c) => c.id === clipId);
     void deleteVaultFile(clipId).catch(() => {});
+    void deleteFileFromSupabaseCloud(user?.id, clipId).catch(() => {});
     if (clip?.driveFileId && googleAccessToken) {
       void deleteFileFromDrive(googleAccessToken, clip.driveFileId).catch(() => {});
     }
@@ -4597,6 +4800,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     const note = state.notes.find((n) => n.id === noteId);
     const att = note?.attachments?.find((a) => a.id === attachmentId);
     void deleteVaultFile(attachmentId).catch(() => {});
+    void deleteFileFromSupabaseCloud(user?.id, attachmentId).catch(() => {});
     if (att?.driveFileId && googleAccessToken) {
       void deleteFileFromDrive(googleAccessToken, att.driveFileId).catch(() => {});
     }

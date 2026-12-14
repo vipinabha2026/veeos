@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { useCadence } from '../context/CadenceContext';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
 import type {
@@ -8,6 +9,7 @@ import type {
   NoteScope,
   ViewId,
 } from '../types/cadence';
+import { getDriveFolderUrl } from '../utils/googleDriveSync';
 import { getVaultFile } from '../utils/indexedDbFiles';
 import {
   collectProjectTagsForProjects,
@@ -74,13 +76,27 @@ function VoiceClipCard({
   clip,
   onDelete,
   loadClip,
+  googleAccessToken,
+  cloudUserId,
+  onConnectDrive,
 }: {
   clip: NoteAudioClip;
   onDelete: () => void;
-  loadClip: () => Promise<{ dataUrl?: string }>;
+  loadClip: () => Promise<{
+    dataUrl?: string;
+    needsGoogleAuth?: boolean;
+    error?: string;
+  }>;
+  googleAccessToken: string | null;
+  cloudUserId?: string;
+  onConnectDrive: () => Promise<void>;
 }) {
-  const [audioSrc, setAudioSrc] = useState<string | null>(null);
+  const [audioSrc, setAudioSrc] = useState<string | null>(
+    clip.inlineDataUrl ?? null
+  );
   const [missing, setMissing] = useState(false);
+  const [needsDriveAuth, setNeedsDriveAuth] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(clip.durationSec);
@@ -93,8 +109,13 @@ function VoiceClipCard({
         if (cancelled) return;
         if (res?.dataUrl) {
           setAudioSrc(res.dataUrl);
+          setMissing(false);
+          setNeedsDriveAuth(false);
+          setErrorMsg(null);
         } else {
           setMissing(true);
+          setNeedsDriveAuth(Boolean(res?.needsGoogleAuth));
+          setErrorMsg(res?.error ?? null);
         }
       })
       .catch(() => {
@@ -103,7 +124,7 @@ function VoiceClipCard({
     return () => {
       cancelled = true;
     };
-  }, [clip.id, clip.driveFileId]);
+  }, [clip.id, clip.driveFileId, clip.inlineDataUrl, googleAccessToken, cloudUserId]);
 
   const togglePlay = () => {
     const el = audioRef.current;
@@ -198,8 +219,24 @@ function VoiceClipCard({
           </div>
 
           {missing && (
-            <div className="mt-1 text-[10.5px] text-[#9CA3AF]">
-              Saved in an earlier browser session — record or attach audio to play here.
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10.5px] text-[#6B7280]">
+              {needsDriveAuth ? (
+                <>
+                  <span>Stored in Google Drive on another device.</span>
+                  <button
+                    type="button"
+                    onClick={() => void onConnectDrive()}
+                    className="rounded-md bg-[#4F46E5] px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-[#4338CA]"
+                  >
+                    Load from Google Drive
+                  </button>
+                </>
+              ) : (
+                <span>
+                  {errorMsg ??
+                    'Audio file unavailable on this device — re-attach or record again.'}
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -211,6 +248,128 @@ function VoiceClipCard({
           {clip.transcript}
         </div>
       )}
+    </div>
+  );
+}
+
+function NoteAttachmentCard({
+  att,
+  loadAttachment,
+  googleAccessToken,
+  cloudUserId,
+  onPreview,
+  onConnectDrive,
+  onDelete,
+}: {
+  att: NoteAttachment;
+  loadAttachment: () => Promise<{
+    dataUrl?: string;
+    needsGoogleAuth?: boolean;
+    error?: string;
+  }>;
+  googleAccessToken: string | null;
+  cloudUserId?: string;
+  onPreview: () => void;
+  onConnectDrive: () => Promise<void>;
+  onDelete: () => void;
+}) {
+  const [thumbUrl, setThumbUrl] = useState<string | null>(
+    att.inlineDataUrl ?? null
+  );
+  const [needsDriveAuth, setNeedsDriveAuth] = useState(false);
+
+  const isImage = att.mimeType.startsWith('image/');
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isImage && att.inlineDataUrl) return;
+    void loadAttachment().then((res) => {
+      if (cancelled) return;
+      if (res?.dataUrl) {
+        setThumbUrl(res.dataUrl);
+        setNeedsDriveAuth(false);
+      } else if (res?.needsGoogleAuth) {
+        setNeedsDriveAuth(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [att.id, att.driveFileId, att.inlineDataUrl, googleAccessToken, cloudUserId, isImage]);
+
+  return (
+    <div className="group flex flex-col overflow-hidden rounded-xl border border-[#E5E7EB] bg-white">
+      {isImage && thumbUrl ? (
+        <button
+          type="button"
+          onClick={onPreview}
+          className="relative h-28 w-full overflow-hidden bg-[#F9FAFB] text-left"
+        >
+          <img
+            src={thumbUrl}
+            alt={att.fileName}
+            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+          />
+        </button>
+      ) : isImage && needsDriveAuth ? (
+        <div className="flex h-28 flex-col items-center justify-center gap-1.5 bg-[#EEF2FF]/50 px-3 text-center">
+          <span className="text-[10.5px] font-medium text-[#374151]">
+            Image saved in Google Drive
+          </span>
+          <button
+            type="button"
+            onClick={() => void onConnectDrive()}
+            className="rounded-md bg-[#4F46E5] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-[#4338CA]"
+          >
+            Load Image
+          </button>
+        </div>
+      ) : null}
+
+      <div className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]">
+        <button
+          type="button"
+          onClick={onPreview}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left font-medium text-[#111827] hover:text-[#4F46E5]"
+        >
+          <span className="shrink-0 rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B5563]">
+            {isImage ? 'IMG' : 'FILE'}
+          </span>
+          <span className="truncate">{att.fileName}</span>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {att.driveFileId ? (
+            att.driveWebViewLink ? (
+              <a
+                href={att.driveWebViewLink}
+                target="_blank"
+                rel="noreferrer"
+                title="Open in Google Drive"
+                className="rounded-full bg-[#EFF6FF] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+              >
+                Drive ↗
+              </a>
+            ) : (
+              <span className="rounded-full bg-[#EFF6FF] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#1D4ED8]">
+                Drive
+              </span>
+            )
+          ) : att.cloudSynced || att.inlineDataUrl ? (
+            <span className="rounded-full bg-[#ECFDF5] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#047857]">
+              Cloud
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={onDelete}
+            aria-label={`Delete ${att.fileName}`}
+            className="rounded p-1 text-[#9CA3AF] hover:bg-red-50 hover:text-red-600"
+          >
+            <TrashIcon className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -467,6 +626,7 @@ function renderFormattedLine(line: string, idx: number): React.ReactNode {
 }
 
 export function NotesView({ onNavigate }: NotesViewProps = {}) {
+  const { user } = useAuth();
   const {
     state,
     addNote,
@@ -485,6 +645,7 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
     deleteNoteAttachment,
     saveAndSyncFile,
     loadCachedOrDriveFile,
+    syncLocalFilesToDrive,
     connectGoogleCalendarOAuth,
     googleAccessToken,
     addTask,
@@ -691,18 +852,38 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
     },
   });
 
+  const handleConnectDriveQuick = async () => {
+    const res = await connectGoogleCalendarOAuth();
+    if (res.ok) {
+      flash('Google Drive connected — syncing files to VeeOS Files');
+    } else {
+      flash(
+        res.error ??
+          'Add your Google OAuth Client ID in Connected Apps / Calendar Sync first.'
+      );
+    }
+  };
+
   const handleStopAndSaveVoiceNote = async () => {
     if (!activeNote) return;
     const result = await voice.stopAudioRecording();
     if (!result) return;
     const count = (activeNote.audioClips?.length ?? 0) + 1;
     let driveFileId: string | undefined;
-    if (googleAccessToken) {
-      const cached = await getVaultFile(result.id).catch(() => undefined);
-      if (cached?.dataUrl) {
-        const syncRes = await saveAndSyncFile(cached);
-        driveFileId = syncRes.driveFileId;
-      }
+    let cloudSynced = false;
+    let inlineDataUrl: string | undefined;
+    let driveError: string | undefined;
+
+    const cached = await getVaultFile(result.id).catch(() => undefined);
+    if (cached?.dataUrl) {
+      const syncRes = await saveAndSyncFile({
+        ...cached,
+        fileName: `Voice Memo #${count} (${new Date().toISOString().slice(0, 10)}).webm`,
+      });
+      driveFileId = syncRes.driveFileId;
+      cloudSynced = Boolean(syncRes.cloudSynced);
+      inlineDataUrl = syncRes.inlineDataUrl;
+      driveError = syncRes.driveError;
     }
     addNoteAudioClip(activeNote.id, {
       id: result.id,
@@ -712,11 +893,17 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
       mimeType: result.mimeType,
       transcript: result.transcript,
       driveFileId,
+      cloudSynced,
+      inlineDataUrl,
     });
     flash(
       driveFileId
-        ? `Saved Voice Memo & synced to Google Drive (${formatClipDuration(result.durationSec)})`
-        : `Saved Voice Memo (${formatClipDuration(result.durationSec)})`
+        ? `Saved Voice Memo & backed up to Drive (${formatClipDuration(result.durationSec)})`
+        : driveError
+          ? `Saved Voice Memo locally/cloud (Drive: ${driveError})`
+          : cloudSynced || inlineDataUrl
+            ? `Saved Voice Memo & synced across devices (${formatClipDuration(result.durationSec)})`
+            : `Saved Voice Memo (${formatClipDuration(result.durationSec)})`
     );
   };
 
@@ -743,11 +930,17 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
         createdAt: new Date().toISOString(),
         mimeType: file.type || 'audio/mpeg',
         driveFileId: syncRes.driveFileId,
+        cloudSynced: syncRes.cloudSynced,
+        inlineDataUrl: syncRes.inlineDataUrl,
       });
       flash(
         syncRes.driveFileId
           ? `Attached "${file.name}" & synced to Google Drive`
-          : `Attached "${file.name}"`
+          : syncRes.driveError
+            ? `Attached "${file.name}" (Drive: ${syncRes.driveError})`
+            : syncRes.cloudSynced || syncRes.inlineDataUrl
+              ? `Attached "${file.name}" & synced across devices`
+              : `Attached "${file.name}"`
       );
     };
     reader.readAsDataURL(file);
@@ -773,16 +966,22 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
       addNoteAttachment(activeNote.id, {
         id: attId,
         fileName: file.name,
-        mimeType: file.type || 'application/octet-stream',
-        sizeBytes: file.size,
+        mimeType: syncRes.fileType || file.type || 'application/octet-stream',
+        sizeBytes: syncRes.sizeBytes ?? file.size,
         driveFileId: syncRes.driveFileId,
         driveWebViewLink: syncRes.driveWebViewLink,
+        cloudSynced: syncRes.cloudSynced,
+        inlineDataUrl: syncRes.inlineDataUrl,
         createdAt: new Date().toISOString(),
       });
       flash(
         syncRes.driveFileId
-          ? `Uploaded "${file.name}" to Google Drive + local cache`
-          : `Saved "${file.name}" locally`
+          ? `Uploaded "${file.name}" to Google Drive + synced`
+          : syncRes.driveError
+            ? `Saved "${file.name}" locally (Drive: ${syncRes.driveError})`
+            : syncRes.cloudSynced || syncRes.inlineDataUrl
+              ? `Saved "${file.name}" & synced across devices`
+              : `Saved "${file.name}" locally`
       );
     };
     reader.readAsDataURL(file);
@@ -790,11 +989,12 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
   };
 
   const openNoteAttachmentPreview = async (att: NoteAttachment) => {
-    setAttachmentPreview({ att });
+    setAttachmentPreview({ att, dataUrl: att.inlineDataUrl });
     const res = await loadCachedOrDriveFile({
       storageId: att.id,
       fileName: att.fileName,
       fileType: att.mimeType,
+      inlineDataUrl: att.inlineDataUrl,
       driveFileId: att.driveFileId,
     });
     setAttachmentPreview({
@@ -2558,14 +2758,54 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                   {/* Voice Notes & Audio Memos Block */}
                   <div className="rounded-2xl border border-[#E5E7E0] bg-[#FAFBF8] p-4">
                     <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[12px] font-semibold text-[#18191B]">
-                          Voice Memos &amp; Audio Clips (
-                          {activeNote.audioClips?.length ?? 0})
+                          Voice Memos, Images &amp; Files (
+                          {(activeNote.audioClips?.length ?? 0) +
+                            (activeNote.attachments?.length ?? 0)}
+                          )
                         </span>
-                        <span className="text-[11px] text-[#6C6E68]">
-                          Saved safely on this device
-                        </span>
+                        {user && (
+                          <span className="rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-medium text-[#047857]">
+                            Cloud Sync On
+                          </span>
+                        )}
+                        {googleAccessToken ? (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await syncLocalFilesToDrive();
+                              flash(
+                                res.ok
+                                  ? res.uploaded > 0
+                                    ? `Synced ${res.uploaded} file(s) to Google Drive (VeeOS Files)`
+                                    : 'All files already backed up to Google Drive'
+                                  : `Drive sync: ${res.uploaded} uploaded, ${res.failed} failed`
+                              );
+                            }}
+                            className="rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
+                          >
+                            Sync to Drive
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleConnectDriveQuick()}
+                            className="rounded-full border border-[#E5E7EB] bg-white px-2 py-0.5 text-[10px] font-medium text-[#4F46E5] hover:bg-[#EEF2FF]"
+                          >
+                            Connect Google Drive
+                          </button>
+                        )}
+                        {state.googleCalendarConfig?.driveFolderId && (
+                          <a
+                            href={getDriveFolderUrl(state.googleCalendarConfig.driveFolderId)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[10.5px] font-medium text-[#4F46E5] hover:underline"
+                          >
+                            Open Drive Folder ↗
+                          </a>
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5">
                         {!voice.isRecordingAudio ? (
@@ -2632,11 +2872,15 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                           <VoiceClipCard
                             key={clip.id}
                             clip={clip}
+                            googleAccessToken={googleAccessToken}
+                            cloudUserId={user?.id}
+                            onConnectDrive={handleConnectDriveQuick}
                             loadClip={() =>
                               loadCachedOrDriveFile({
                                 storageId: clip.id,
                                 fileName: `${clip.label}.webm`,
                                 fileType: clip.mimeType,
+                                inlineDataUrl: clip.inlineDataUrl,
                                 driveFileId: clip.driveFileId,
                               })
                             }
@@ -2648,53 +2892,43 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                       </div>
                     )}
 
-                    {/* Images & File Attachments (IndexedDB Instant Cache + Google Drive) */}
+                    {/* Images & File Attachments (Visual Previews + Supabase Cloud + Google Drive) */}
                     {(activeNote.attachments?.length ?? 0) > 0 && (
                       <div className="mt-4 border-t border-[#EAECE5] pt-3">
-                        <div className="mb-2 flex items-center justify-between">
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6C6E68]">
                             Images &amp; Files ({activeNote.attachments?.length ?? 0})
                           </span>
                           <span className="text-[10.5px] text-[#9CA3AF]">
                             {googleAccessToken
-                              ? 'Instant local cache + Google Drive'
-                              : 'Local cache (connect Google Drive to sync)'}
+                              ? 'Local cache + Cloud + Google Drive (VeeOS Files)'
+                              : user
+                                ? 'Local cache + Supabase Cloud (connect Drive for folder backup)'
+                                : 'Local cache (sign in to Cloud Sync or Google Drive to sync across PCs)'}
                           </span>
                         </div>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                           {(activeNote.attachments ?? []).map((att) => (
-                            <div
+                            <NoteAttachmentCard
                               key={att.id}
-                              className="group flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-[12px]"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => void openNoteAttachmentPreview(att)}
-                                className="flex items-center gap-2 text-left font-medium text-[#111827] hover:text-[#4F46E5]"
-                              >
-                                <span className="rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B5563]">
-                                  {att.mimeType.startsWith('image/') ? 'IMG' : 'FILE'}
-                                </span>
-                                <span className="max-w-[180px] truncate">
-                                  {att.fileName}
-                                </span>
-                                {att.driveFileId && (
-                                  <span className="rounded-full bg-[#EFF6FF] px-1.5 py-0.2 text-[9.5px] font-semibold text-[#1D4ED8]">
-                                    Drive
-                                  </span>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  deleteNoteAttachment(activeNote.id, att.id)
-                                }
-                                aria-label={`Delete ${att.fileName}`}
-                                className="rounded p-1 text-[#9CA3AF] hover:bg-red-50 hover:text-red-600"
-                              >
-                                <TrashIcon className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                              att={att}
+                              googleAccessToken={googleAccessToken}
+                              cloudUserId={user?.id}
+                              onConnectDrive={handleConnectDriveQuick}
+                              loadAttachment={() =>
+                                loadCachedOrDriveFile({
+                                  storageId: att.id,
+                                  fileName: att.fileName,
+                                  fileType: att.mimeType,
+                                  inlineDataUrl: att.inlineDataUrl,
+                                  driveFileId: att.driveFileId,
+                                })
+                              }
+                              onPreview={() => void openNoteAttachmentPreview(att)}
+                              onDelete={() =>
+                                deleteNoteAttachment(activeNote.id, att.id)
+                              }
+                            />
                           ))}
                         </div>
                       </div>

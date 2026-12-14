@@ -103,7 +103,8 @@ export function loadGoogleIdentityScript(): Promise<void> {
 
 export async function requestGoogleAccessToken(
   clientId: string,
-  scopes: string = GOOGLE_OAUTH_SCOPES
+  scopes: string = GOOGLE_OAUTH_SCOPES,
+  silent = false
 ): Promise<GoogleTokenResult> {
   const trimmed = clientId.trim();
   if (!trimmed) {
@@ -134,7 +135,7 @@ export async function requestGoogleAccessToken(
         });
       },
     });
-    tokenClient.requestAccessToken({ prompt: 'consent' });
+    tokenClient.requestAccessToken({ prompt: silent ? '' : 'consent' });
   });
 }
 

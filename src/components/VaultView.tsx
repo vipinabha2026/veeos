@@ -10,6 +10,7 @@ import {
   encryptJsonWithPin,
   hashVaultPin,
 } from '../utils/cryptoVault';
+import { getDriveFolderUrl } from '../utils/googleDriveSync';
 import { BrandLogo } from './BrandLogo';
 import { ShieldIcon, TrashIcon } from './Icons';
 import { Modal } from './Modal';
@@ -248,6 +249,10 @@ export function VaultView() {
     let driveFileId: string | undefined;
     let driveWebViewLink: string | undefined;
     let driveError: string | undefined;
+    let inlineDataUrl: string | undefined;
+    let cloudSynced = false;
+    let finalFileType = docFileType;
+    let finalFileSize = docFileSize;
 
     try {
       if (docFileDataUrl && docFileName) {
@@ -263,6 +268,10 @@ export function VaultView() {
         driveFileId = syncRes.driveFileId;
         driveWebViewLink = syncRes.driveWebViewLink;
         driveError = syncRes.driveError;
+        inlineDataUrl = syncRes.inlineDataUrl;
+        cloudSynced = Boolean(syncRes.cloudSynced);
+        finalFileType = syncRes.fileType ?? docFileType;
+        finalFileSize = syncRes.sizeBytes ?? docFileSize;
       }
 
       addVaultDoc({
@@ -277,21 +286,25 @@ export function VaultView() {
           .map((t) => t.trim())
           .filter(Boolean),
         fileName: docFileName,
-        fileType: docFileType,
-        fileSizeBytes: docFileSize,
+        fileType: finalFileType,
+        fileSizeBytes: finalFileSize,
         fileStorageId,
         driveFileId,
         driveWebViewLink,
-        // Do not store large binary payloads in state when IndexedDB/Drive succeeded
-        fileDataUrl: fileStorageId || driveFileId ? undefined : docFileDataUrl,
+        // Keep compact inline fallback only if Drive / external Cloud storage isn't storing it
+        fileDataUrl:
+          inlineDataUrl ??
+          (fileStorageId || driveFileId ? undefined : docFileDataUrl),
       });
 
       if (driveFileId) {
         flashCopy('Saved locally & backed up to Google Drive');
       } else if (driveError) {
         flashCopy(`Saved locally (Drive: ${driveError})`);
+      } else if (cloudSynced || inlineDataUrl) {
+        flashCopy('Saved locally & synced across devices');
       } else if (fileStorageId) {
-        flashCopy('Saved locally (connect Google Drive for cloud file sync)');
+        flashCopy('Saved locally (connect Cloud Sync or Google Drive)');
       }
 
       setDocTitle('');
@@ -875,28 +888,40 @@ export function VaultView() {
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              disabled={driveSyncingAll}
-              onClick={() => void handleSyncAllDocsToDrive()}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
-                googleAccessToken
-                  ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
-                  : 'border-[#E5E7EB] bg-white text-[#374151] hover:bg-[#F9FAFB]'
-              } disabled:opacity-50`}
-            >
-              <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: googleAccessToken ? '#10B981' : '#9CA3AF' }}
-              />
-              <span>
-                {driveSyncingAll
-                  ? 'Syncing to Drive...'
-                  : googleAccessToken
-                    ? 'Drive Active · Sync Local Files'
-                    : 'Connect Google Drive'}
-              </span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={driveSyncingAll}
+                onClick={() => void handleSyncAllDocsToDrive()}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
+                  googleAccessToken
+                    ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
+                    : 'border-[#E5E7EB] bg-white text-[#374151] hover:bg-[#F9FAFB]'
+                } disabled:opacity-50`}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: googleAccessToken ? '#10B981' : '#9CA3AF' }}
+                />
+                <span>
+                  {driveSyncingAll
+                    ? 'Syncing to Drive...'
+                    : googleAccessToken
+                      ? 'Drive Active · Sync Local Files'
+                      : 'Connect Google Drive'}
+                </span>
+              </button>
+              {state.googleCalendarConfig?.driveFolderId && (
+                <a
+                  href={getDriveFolderUrl(state.googleCalendarConfig.driveFolderId)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1 text-[11px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
+                >
+                  Open Drive Folder ↗
+                </a>
+              )}
+            </div>
           </div>
 
           {viewLayout === 'list' ? (

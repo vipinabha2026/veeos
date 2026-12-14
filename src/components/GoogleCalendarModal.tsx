@@ -4,6 +4,7 @@ import {
   requestBrowserNotificationPermission,
   sendBrowserNotification,
 } from '../utils/googleCalendarSync';
+import { getDriveFolderUrl } from '../utils/googleDriveSync';
 import { selectRemindersForZone } from '../utils/zoneFirewall';
 import { Modal } from './Modal';
 
@@ -275,6 +276,17 @@ export function GoogleCalendarModal({ open, onClose }: GoogleCalendarModalProps)
             >
               Sync Files to Drive
             </button>
+
+            {cfg.driveFolderId && (
+              <a
+                href={getDriveFolderUrl(cfg.driveFolderId)}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12px] font-medium text-[#4F46E5] hover:bg-[#EEF2FF]"
+              >
+                Open Drive Folder ↗
+              </a>
+            )}
 
             {googleAccessToken && (
               <button
