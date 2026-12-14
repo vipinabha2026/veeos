@@ -235,3 +235,25 @@ export async function deleteFileFromSupabaseCloud(
     supabase.from('user_files').delete().eq('user_id', userId).eq('id', fileId),
   ]);
 }
+
+export async function checkSupabaseFileBackend(): Promise<{
+  storageReady: boolean;
+  tableReady: boolean;
+}> {
+  if (!supabase) return { storageReady: false, tableReady: false };
+  let storageReady = false;
+  let tableReady = false;
+  try {
+    const { error } = await supabase.storage.from(STORAGE_BUCKET).list('', { limit: 1 });
+    if (!error) storageReady = true;
+  } catch {
+    // ignore
+  }
+  try {
+    const { error } = await supabase.from('user_files').select('id').limit(1);
+    if (!error) tableReady = true;
+  } catch {
+    // ignore
+  }
+  return { storageReady, tableReady };
+}

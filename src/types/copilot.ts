@@ -39,7 +39,12 @@ export interface CopilotAction {
     | 'add_grocery'
     | 'add_wishlist'
     | 'add_trip'
-    | 'ADD_SPACE_ITEMS';
+    | 'ADD_SPACE_ITEMS'
+    | 'LOG_TIME'
+    | 'LOG_HABIT'
+    | 'COMPLETE_TASK'
+    | 'BULK_UPDATE_TASKS'
+    | 'SAFE_DELETE_TASKS';
   id?: string;
   actionType?: string;
   targetSpace?: string;
@@ -75,6 +80,102 @@ export interface CopilotAction {
   destination?: string;
   dates?: string;
   budget?: number;
+  hours?: number;
+  recurrenceRule?: 'Daily' | 'Weekdays' | 'Weekly' | 'Monthly';
+  recurrenceLabel?: string;
+  taskIds?: string[];
+  targetDate?: string;
+  habitTitle?: string;
+  note?: string;
+}
+
+export interface ClarificationOption {
+  value: string;
+  label: string;
+  meta?: string;
+}
+
+export interface ClarificationField {
+  key: string;
+  label: string;
+  control: 'dropdown' | 'chips' | 'radio';
+  required?: boolean;
+  default?: string;
+  options: Array<string | ClarificationOption>;
+}
+
+export interface ClarificationPromptPayload {
+  type: 'clarification_prompt';
+  draft_summary: string;
+  draft_data: {
+    log_type?:
+      | 'expense'
+      | 'income'
+      | 'time_log'
+      | 'task_reschedule'
+      | 'task_create'
+      | 'event_create'
+      | 'multi_capture';
+    amount?: number;
+    date?: string;
+    title?: string;
+    durationMinutes?: number;
+    hours?: number;
+    zone?: Zone;
+    projectTag?: string;
+    time?: string;
+    recurrenceRule?: 'Daily' | 'Weekdays' | 'Weekly' | 'Monthly';
+    candidateTasks?: Array<{
+      id: string;
+      title: string;
+      zone: Zone;
+      dueDate?: string;
+    }>;
+    batchItems?: CopilotAction[];
+    [key: string]: unknown;
+  };
+  missing_fields: ClarificationField[];
+  resolved?: boolean;
+  resolvedSummary?: string;
+  previousState?: CadenceState;
+}
+
+export interface BreakdownTaskDraft {
+  id: string;
+  title: string;
+  durationMinutes: number;
+  energyLabel: 'High focus' | 'Medium' | 'Low energy';
+  zone: Zone;
+  projectTag?: string;
+  selected?: boolean;
+}
+
+export interface OverdueTriageItem {
+  id: string;
+  title: string;
+  zone: Zone;
+  dueDate?: string;
+  priority?: string;
+  decision?: 'do_today' | 'reschedule' | 'drop';
+}
+
+export interface StrategicDecisionOption {
+  id: string;
+  label: string;
+  summary: string;
+  actions: CopilotAction[];
+}
+
+export interface StrategicDecisionPayload {
+  recommendation: string;
+  factors: string[];
+  tradeOffs: {
+    gain: string;
+    slip: string;
+  };
+  options: StrategicDecisionOption[];
+  appliedOptionId?: string;
+  previousState?: CadenceState;
 }
 
 export interface ExecutionStepItem {

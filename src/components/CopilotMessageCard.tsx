@@ -1,11 +1,24 @@
 import type { CustomSpace, SpaceEntry, ViewId } from '../types/cadence';
-import type { ExecutionProposal, ProposedDiffRow } from '../types/copilot';
+import type {
+  BreakdownTaskDraft,
+  ClarificationPromptPayload,
+  ExecutionProposal,
+  OverdueTriageItem,
+  ProposedDiffRow,
+  StrategicDecisionPayload,
+} from '../types/copilot';
 import {
   extractHighlightMetric,
   parseCopilotResponse,
   resolveHighlightTarget,
   type CopilotHighlightItem,
 } from '../utils/parseCopilotResponse';
+import {
+  BreakdownCard,
+  ClarificationCard,
+  DecisionCard,
+  TriageCard,
+} from './CopilotInteractiveCards';
 import { ExecutionCard } from './ExecutionCard';
 import { ChevronRightIcon, NavIcon } from './Icons';
 
@@ -58,6 +71,20 @@ interface CopilotMessageCardProps {
   retryPrompt?: string;
   highlights?: CopilotHighlightItem[];
   proposal?: ExecutionProposal;
+  clarification?: ClarificationPromptPayload;
+  breakdown?: {
+    items: BreakdownTaskDraft[];
+    applied?: boolean;
+    appliedSummary?: string;
+    canUndo?: boolean;
+  };
+  triage?: {
+    items: OverdueTriageItem[];
+    applied?: boolean;
+    appliedSummary?: string;
+    canUndo?: boolean;
+  };
+  decision?: StrategicDecisionPayload;
   expandedWidth: boolean;
   spaces?: CustomSpace[];
   spaceEntries?: SpaceEntry[];
@@ -67,6 +94,25 @@ interface CopilotMessageCardProps {
   onApplyProposal: (proposalId: string) => void;
   onDismissProposal: (proposalId: string) => void;
   onUndoProposal: (proposalId: string) => void;
+  onResolveClarification?: (
+    messageId: string,
+    values: Record<string, string>,
+    extra?: { date?: string; note?: string }
+  ) => void;
+  onEditClarification?: (messageId: string) => void;
+  onApplyBreakdown?: (
+    messageId: string,
+    selectedItems: BreakdownTaskDraft[]
+  ) => void;
+  onApplyTriage?: (
+    messageId: string,
+    decisions: Record<string, 'do_today' | 'reschedule' | 'drop'>
+  ) => void;
+  onApplyDecisionOption?: (messageId: string, optionId: string) => void;
+  onUndoInteractive?: (
+    messageId: string,
+    kind: 'clarification' | 'breakdown' | 'triage' | 'decision'
+  ) => void;
   onRetry?: (promptText: string) => void;
 }
 
@@ -78,6 +124,10 @@ export function CopilotMessageCard({
   retryPrompt,
   highlights,
   proposal,
+  clarification,
+  breakdown,
+  triage,
+  decision,
   expandedWidth,
   spaces,
   spaceEntries,
@@ -87,6 +137,12 @@ export function CopilotMessageCard({
   onApplyProposal,
   onDismissProposal,
   onUndoProposal,
+  onResolveClarification,
+  onEditClarification,
+  onApplyBreakdown,
+  onApplyTriage,
+  onApplyDecisionOption,
+  onUndoInteractive,
   onRetry,
 }: CopilotMessageCardProps) {
   // Defensive runtime safeguard: never render raw JSON text
@@ -111,17 +167,39 @@ export function CopilotMessageCard({
       Boolean(hl?.proposedAction)
   );
 
+  const resolvedClarification =
+    clarification ?? safeParsed?.clarification_prompt;
+  const resolvedBreakdown =
+    breakdown ??
+    (safeParsed?.breakdown_tasks && safeParsed.breakdown_tasks.length > 0
+      ? { items: safeParsed.breakdown_tasks }
+      : undefined);
+  const resolvedTriage =
+    triage ??
+    (safeParsed?.triage_items && safeParsed.triage_items.length > 0
+      ? { items: safeParsed.triage_items }
+      : undefined);
+  const resolvedDecision = decision ?? safeParsed?.decision_card;
+
   const hasSubsections =
     Boolean(resolvedHighlights && resolvedHighlights.length > 0) ||
     Boolean(proposal) ||
+    Boolean(resolvedClarification) ||
+    Boolean(resolvedBreakdown) ||
+    Boolean(resolvedTriage) ||
+    Boolean(resolvedDecision) ||
     Boolean(errorDetail);
+
+  const isWelcomeCard = messageId === 'init-1';
 
   return (
     <div
-      className={`w-full max-w-[95%] rounded-[14px] border px-4 py-3.5 shadow-[0_2px_8px_rgba(15,23,42,0.04)] ${
+      className={`w-full max-w-[95%] rounded-2xl border px-4 py-3.5 shadow-[0_1px_4px_rgba(15,23,42,0.03)] ${
         errorDetail
           ? 'border-[#FECDD3] bg-[#FFF1F2]/70'
-          : 'border-[#E2E8F0] bg-white'
+          : isWelcomeCard
+            ? 'border-[#E0E7FF] bg-gradient-to-b from-[#F5F7FF] to-white'
+            : 'border-[#E2E8F0] bg-white'
       }`}
     >
       {resolvedHeadline && (
@@ -245,6 +323,53 @@ export function CopilotMessageCard({
             );
           })}
         </div>
+      )}
+
+      {/* Interactive Smart Clarification Card */}
+      {resolvedClarification && onResolveClarification && onUndoInteractive && (
+        <ClarificationCard
+          messageId={messageId}
+          payload={resolvedClarification}
+          onConfirm={onResolveClarification}
+          onUndo={onUndoInteractive}
+          onEditResolved={onEditClarification}
+        />
+      )}
+
+      {/* Goal-to-Tasks Breakdown Checklist */}
+      {resolvedBreakdown && onApplyBreakdown && onUndoInteractive && (
+        <BreakdownCard
+          messageId={messageId}
+          items={resolvedBreakdown.items}
+          applied={resolvedBreakdown.applied}
+          appliedSummary={resolvedBreakdown.appliedSummary}
+          canUndo={resolvedBreakdown.canUndo}
+          onApply={onApplyBreakdown}
+          onUndo={onUndoInteractive}
+        />
+      )}
+
+      {/* Overdue Task Triage Card */}
+      {resolvedTriage && onApplyTriage && onUndoInteractive && (
+        <TriageCard
+          messageId={messageId}
+          items={resolvedTriage.items}
+          applied={resolvedTriage.applied}
+          appliedSummary={resolvedTriage.appliedSummary}
+          canUndo={resolvedTriage.canUndo}
+          onApply={onApplyTriage}
+          onUndo={onUndoInteractive}
+        />
+      )}
+
+      {/* Strategic Trade-Off Decision Card */}
+      {resolvedDecision && onApplyDecisionOption && onUndoInteractive && (
+        <DecisionCard
+          messageId={messageId}
+          payload={resolvedDecision}
+          onApplyOption={onApplyDecisionOption}
+          onUndo={onUndoInteractive}
+        />
       )}
 
       {/* Interactive Execution Card with Diff Review, Inline Edit, Apply & Snapshot Undo */}

@@ -13,6 +13,8 @@ import {
 import {
   COPILOT_ZONE_STYLES,
   VIEW_DISPLAY_NAMES,
+  type BreakdownTaskDraft,
+  type ClarificationPromptPayload,
   type CopilotAction,
   type CopilotBadgeZone,
   type CopilotEntityMention,
@@ -20,7 +22,9 @@ import {
   type CopilotZoneFilter,
   type ExecutionProposal,
   type ExecutionStepItem,
+  type OverdueTriageItem,
   type ProposedDiffRow,
+  type StrategicDecisionPayload,
 } from '../types/copilot';
 import {
   analyzeConsiderFirst,
@@ -76,6 +80,22 @@ interface ChatMessage {
   retryPrompt?: string;
   highlights?: CopilotHighlightItem[];
   proposalId?: string;
+  clarification?: ClarificationPromptPayload;
+  breakdown?: {
+    items: BreakdownTaskDraft[];
+    applied?: boolean;
+    appliedSummary?: string;
+    canUndo?: boolean;
+    previousState?: ReturnType<typeof useCadence>['state'];
+  };
+  triage?: {
+    items: OverdueTriageItem[];
+    applied?: boolean;
+    appliedSummary?: string;
+    canUndo?: boolean;
+    previousState?: ReturnType<typeof useCadence>['state'];
+  };
+  decision?: StrategicDecisionPayload;
 }
 
 const INITIAL_MESSAGE: ChatMessage = {
@@ -115,8 +135,13 @@ export function AiCopilotModal({
     restoreStateSnapshot,
     addTask,
     updateTask,
+    toggleTask,
     deleteTask,
+    permanentlyDeleteTask,
     snoozeTask,
+    logFocusTime,
+    toggleHabit,
+    addHabit,
     shiftOnWorkOverrun,
     aiScheduleWithConflictCheck,
     updateCalendarReminder,
@@ -135,7 +160,16 @@ export function AiCopilotModal({
   } = useCadence();
 
   const [expandedWidth, setExpandedWidth] = useState(false);
-  const [zoneScope, setZoneScope] = useState<CopilotZoneFilter>('All');
+  const [zoneOverride, setZoneOverride] = useState<{
+    forZone: Zone;
+    scope: CopilotZoneFilter;
+  } | null>(null);
+  const zoneScope: CopilotZoneFilter =
+    zoneOverride && zoneOverride.forZone === state.activeZone
+      ? zoneOverride.scope
+      : state.activeZone;
+  const setZoneScope = (scope: CopilotZoneFilter) =>
+    setZoneOverride({ forZone: state.activeZone, scope });
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   const [modelId, setModelId] = useState<CopilotModelId>(
     'gemini-3.5-flash-lite'
@@ -276,6 +310,81 @@ export function AiCopilotModal({
             act.zone ??
               (zoneScope !== 'All' ? zoneScope : state.activeZone)
           );
+
+      if (kind === 'LOG_TIME') {
+        const mins =
+          act.durationMinutes ?? (act.hours ? Math.round(act.hours * 60) : 60);
+        const hrsText =
+          mins >= 60 ? `${(mins / 60).toFixed(mins % 60 === 0 ? 0 : 1)}h` : `${mins}m`;
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: act.title ?? 'Focus Session',
+          currentValue: act.diffFrom ?? 'Not logged',
+          proposedValue:
+            act.diffTo ??
+            `Log ${hrsText}${act.projectTag ? ` on ${act.projectTag}` : ''} (${zone})`,
+          action: {
+            ...act,
+            type: 'LOG_TIME',
+            durationMinutes: mins,
+            zone: zone === 'Finances' ? 'Projects' : zone,
+          },
+        };
+      }
+
+      if (kind === 'LOG_HABIT') {
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: 'Personal',
+          itemTitle: act.habitTitle ?? act.title ?? 'Daily Routine',
+          currentValue: act.diffFrom ?? 'Pending today',
+          proposedValue: act.diffTo ?? 'Mark done today (Personal)',
+          action: { ...act, type: 'LOG_HABIT', zone: 'Personal' },
+        };
+      }
+
+      if (kind === 'COMPLETE_TASK') {
+        const task = state.tasks.find(
+          (t) =>
+            t.id === act.taskId ||
+            (act.title &&
+              t.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: toBadgeZone(task?.zone ?? act.zone),
+          itemTitle: task?.title ?? act.title ?? 'Task',
+          currentValue: act.diffFrom ?? 'Open',
+          proposedValue: act.diffTo ?? 'Mark as Done',
+          action: { ...act, type: 'COMPLETE_TASK', taskId: task?.id ?? act.taskId },
+        };
+      }
+
+      if (kind === 'BULK_UPDATE_TASKS') {
+        const count = act.taskIds?.length ?? 0;
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: act.title ?? `Update ${count} task(s)`,
+          currentValue: act.diffFrom ?? 'Due today',
+          proposedValue:
+            act.diffTo ?? `Move ${count} task(s) to ${act.targetDate ?? 'Tomorrow'}`,
+          action: { ...act, type: 'BULK_UPDATE_TASKS' },
+        };
+      }
+
+      if (kind === 'SAFE_DELETE_TASKS') {
+        const count = act.taskIds?.length ?? 0;
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: act.title ?? `Delete ${count} cancelled/trashed task(s)`,
+          currentValue: `${count} item(s) in queue/trash`,
+          proposedValue: 'Permanently remove selected items',
+          action: { ...act, type: 'SAFE_DELETE_TASKS' },
+        };
+      }
 
       if (kind === 'ADD_SPACE_ITEMS') {
         const spaceObj = resolveSpaceByName(act.targetSpace);
@@ -635,8 +744,13 @@ export function AiCopilotModal({
           energyRequired: act.energyRequired,
           energy: act.energy ?? 'Low Admin',
           durationMinutes: act.durationMinutes ?? 30,
+          dueDate: act.date,
+          recurrenceRule: act.recurrenceRule,
+          recurrenceLabel: act.recurrenceLabel,
         });
-        summaries.push(`Task "${act.title}" added (${inferredZone})`);
+        summaries.push(
+          `Task "${act.title}" added (${inferredZone}${act.recurrenceRule ? ` · ${act.recurrenceRule}` : ''})`
+        );
       } else if (
         (kind === 'add_reminder' || kind === 'CREATE_EVENT') &&
         act.title
@@ -661,6 +775,8 @@ export function AiCopilotModal({
             zone: act.zone,
             projectTag: act.projectTag,
             energyRequired: act.energyRequired,
+            recurrenceRule: act.recurrenceRule,
+            recurrenceLabel: act.recurrenceLabel,
             syncedToGoogle: false,
           },
           { autoShiftOnConflict: true, bufferMinutes: 10 }
@@ -727,6 +843,64 @@ export function AiCopilotModal({
           snoozeTask(act.taskId, true);
           summaries.push(`Deferred "${act.title ?? 'task'}" to Sunday`);
         }
+      } else if (kind === 'LOG_TIME') {
+        const mins =
+          act.durationMinutes ?? (act.hours ? Math.round(act.hours * 60) : 60);
+        const targetZone: Zone =
+          act.zone ?? (zoneScope === 'All' ? state.activeZone : zoneScope);
+        logFocusTime({
+          title: act.title || 'Focused work',
+          minutes: mins,
+          zone: targetZone,
+          projectId: act.projectId,
+          projectTag: act.projectTag,
+          date: act.date ?? today,
+        });
+        summaries.push(
+          `Logged ${mins >= 60 ? `${(mins / 60).toFixed(mins % 60 === 0 ? 0 : 1)}h` : `${mins}m`} on "${act.title || 'Focused work'}" (${targetZone})`
+        );
+      } else if (kind === 'LOG_HABIT') {
+        const hTitle = (act.habitTitle || act.title || 'Daily routine').trim();
+        const existing = state.habits.find(
+          (h) =>
+            h.title.toLowerCase().includes(hTitle.toLowerCase()) ||
+            hTitle.toLowerCase().includes(h.title.toLowerCase())
+        );
+        if (existing) {
+          if (!existing.completedToday) toggleHabit(existing.id);
+          summaries.push(
+            `Logged "${existing.title}" (streak: ${existing.completedToday ? existing.streakDays : existing.streakDays + 1}d)`
+          );
+        } else {
+          addHabit(hTitle, 'Personal Routine');
+          summaries.push(`Logged routine "${hTitle}" under Personal`);
+        }
+      } else if (kind === 'COMPLETE_TASK') {
+        const target = state.tasks.find(
+          (t) =>
+            t.id === act.taskId ||
+            (act.title &&
+              t.status === 'Todo' &&
+              t.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (target && target.status === 'Todo') {
+          toggleTask(target.id);
+          summaries.push(`Completed "${target.title}"`);
+        }
+      } else if (kind === 'BULK_UPDATE_TASKS' && act.taskIds?.length) {
+        const targetDate = act.targetDate ?? act.date ?? today;
+        act.taskIds.forEach((id) => {
+          updateTask(id, {
+            dueDate: targetDate,
+            deferredToSunday: false,
+          });
+        });
+        summaries.push(
+          `Moved ${act.taskIds.length} task(s) to ${targetDate}`
+        );
+      } else if (kind === 'SAFE_DELETE_TASKS' && act.taskIds?.length) {
+        act.taskIds.forEach((id) => permanentlyDeleteTask(id));
+        summaries.push(`Deleted ${act.taskIds.length} task(s)`);
       } else if (kind === 'drop_task' && act.taskId) {
         deleteTask(act.taskId);
         summaries.push(`Trashed "${act.title ?? 'task'}"`);
@@ -916,6 +1090,389 @@ export function AiCopilotModal({
     }));
   };
 
+  const handleResolveClarification = (
+    messageId: string,
+    values: Record<string, string>,
+    extra?: { date?: string; note?: string }
+  ) => {
+    const targetMsg = messages.find((m) => m.id === messageId);
+    const clar = targetMsg?.clarification;
+    if (!clar) return;
+
+    unlockAudioContext();
+    playTaskCompleteSound();
+
+    const previousState = structuredClone(state);
+    const today = new Date().toISOString().slice(0, 10);
+    const draft = clar.draft_data;
+    const rawZone = values.workspace || values.zone || draft.zone || state.activeZone;
+    const resolvedZone: Zone = rawZone.toLowerCase().includes('work')
+      ? 'Work'
+      : rawZone.toLowerCase().includes('project')
+        ? 'Projects'
+        : 'Personal';
+    const targetDate = extra?.date || draft.date || today;
+    let resolvedSummary = `${clar.draft_summary} saved`;
+
+    const inferredExpenseType =
+      draft.log_type === 'expense' ||
+      draft.log_type === 'income' ||
+      typeof draft.amount === 'number' ||
+      Boolean(values.category);
+
+    if (
+      inferredExpenseType &&
+      draft.log_type !== 'time_log' &&
+      draft.log_type !== 'multi_capture'
+    ) {
+      const amtMatch = clar.draft_summary
+        .replace(/,/g, '')
+        .match(/(\d+(?:\.\d+)?)/);
+      const amt = draft.amount ?? (amtMatch ? Number(amtMatch[1]) : 0);
+      const cat = values.category || 'Other';
+      const txType = draft.log_type === 'income' ? 'Income' : 'Expense';
+      addTransaction({
+        title:
+          extra?.note ||
+          (draft.title && draft.title !== 'Recorded Expense'
+            ? draft.title
+            : cat),
+        type: txType,
+        bucket: resolvedZone === 'Projects' ? 'Startup' : 'Personal',
+        category: cat,
+        amount: amt,
+        date: targetDate,
+        recurring: false,
+      });
+      resolvedSummary = `${txType} · ${formatMoney(amt, state.currency)} · ${cat} · ${resolvedZone} (${targetDate})`;
+    } else if (draft.log_type === 'time_log') {
+      const mins =
+        draft.durationMinutes ??
+        (draft.hours ? Math.round(draft.hours * 60) : 60);
+      const selectedProj = state.projects.find(
+        (p) => p.id === values.projectId || p.name === values.projectId
+      );
+      logFocusTime({
+        title: draft.title || 'Focused work session',
+        minutes: mins,
+        zone: selectedProj ? resolveProjectZone(selectedProj) : resolvedZone,
+        projectId: selectedProj?.id,
+        projectName: selectedProj?.name,
+        projectTag: selectedProj?.projectTag || draft.projectTag,
+        date: targetDate,
+      });
+      resolvedSummary = `Logged ${mins >= 60 ? `${(mins / 60).toFixed(mins % 60 === 0 ? 0 : 1)}h` : `${mins}m`} on ${selectedProj?.name || draft.title || resolvedZone}`;
+    } else if (draft.log_type === 'task_reschedule') {
+      const pickedTask = state.tasks.find((t) => t.id === values.taskId);
+      if (pickedTask) {
+        updateTask(pickedTask.id, {
+          dueDate: targetDate,
+          deferredToSunday: false,
+        });
+        resolvedSummary = `Rescheduled "${pickedTask.title}" to ${targetDate}`;
+      }
+    } else if (draft.log_type === 'event_create') {
+      const slotStr = values.timeSlot || draft.time || '17:00';
+      const [slotDatePart, slotTimePart] = slotStr.includes('|')
+        ? slotStr.split('|')
+        : [targetDate, slotStr];
+      const dur = draft.durationMinutes ?? 60;
+      const endTime = minutesToHHMM(
+        (parseTimeToMinutes(slotTimePart) ?? 1020) + dur
+      );
+      aiScheduleWithConflictCheck(
+        {
+          title: draft.title || 'Focused Block',
+          date: slotDatePart,
+          time: slotTimePart,
+          endTime,
+          category: zoneToDefaultReminderCategory(resolvedZone),
+          zone: resolvedZone,
+          projectTag: draft.projectTag,
+          recurrenceRule: draft.recurrenceRule,
+          syncedToGoogle: false,
+        },
+        { autoShiftOnConflict: false, bufferMinutes: 10 }
+      );
+      resolvedSummary = `Scheduled "${draft.title}" · ${slotDatePart} at ${formatTime12h(slotTimePart)}`;
+    } else if (draft.log_type === 'multi_capture' && draft.batchItems?.length) {
+      const patched = draft.batchItems.map((item) =>
+        item.type === 'add_transaction' &&
+        (!item.category || item.category === 'Needs Info')
+          ? {
+              ...item,
+              category: values.category || 'Home & Utilities',
+              bucket: (resolvedZone === 'Projects'
+                ? 'Startup'
+                : 'Personal') as CopilotAction['bucket'],
+              date: targetDate,
+            }
+          : item
+      );
+      resolvedSummary = commitProposalActions(patched);
+    }
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId && m.clarification
+          ? {
+              ...m,
+              clarification: {
+                ...m.clarification,
+                resolved: true,
+                resolvedSummary,
+                previousState,
+              },
+            }
+          : m
+      )
+    );
+  };
+
+  const handleEditClarification = (messageId: string) => {
+    const targetMsg = messages.find((m) => m.id === messageId);
+    const clar = targetMsg?.clarification;
+    if (!clar) return;
+    if (clar.previousState) {
+      restoreStateSnapshot(clar.previousState);
+    }
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId && m.clarification
+          ? {
+              ...m,
+              clarification: {
+                ...m.clarification,
+                resolved: false,
+                resolvedSummary: undefined,
+                previousState: undefined,
+              },
+            }
+          : m
+      )
+    );
+  };
+
+  const handleApplyBreakdown = (
+    messageId: string,
+    selectedItems: BreakdownTaskDraft[]
+  ) => {
+    if (selectedItems.length === 0) return;
+    unlockAudioContext();
+    playTaskCompleteSound();
+    const previousState = structuredClone(state);
+    const defaultProjId =
+      state.projects.find(
+        (p) =>
+          resolveProjectZone(p) === selectedItems[0].zone &&
+          p.status === 'Active'
+      )?.id ??
+      state.projects[0]?.id ??
+      '';
+    selectedItems.forEach((item) => {
+      addTask({
+        title: item.title,
+        projectId: defaultProjId,
+        zone: item.zone,
+        projectTag: item.projectTag,
+        energy:
+          item.energyLabel === 'High focus'
+            ? 'High Build'
+            : item.energyLabel === 'Medium'
+              ? 'Medium Ops'
+              : 'Low Admin',
+        energyRequired:
+          item.energyLabel === 'High focus'
+            ? 'Deep Focus'
+            : item.energyLabel === 'Medium'
+              ? 'Quick Admin'
+              : 'Recovery',
+        durationMinutes: item.durationMinutes,
+      });
+    });
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId && m.breakdown
+          ? {
+              ...m,
+              breakdown: {
+                ...m.breakdown,
+                applied: true,
+                appliedSummary: `Added ${selectedItems.length} task(s) to ${selectedItems[0].zone}`,
+                canUndo: true,
+                previousState,
+              },
+            }
+          : m
+      )
+    );
+  };
+
+  const handleApplyTriage = (
+    messageId: string,
+    decisions: Record<string, 'do_today' | 'reschedule' | 'drop'>
+  ) => {
+    const msg = messages.find((m) => m.id === messageId);
+    if (!msg?.triage) return;
+    unlockAudioContext();
+    playTaskCompleteSound();
+    const previousState = structuredClone(state);
+    const today = new Date().toISOString().slice(0, 10);
+    const tmr = new Date();
+    tmr.setDate(tmr.getDate() + 1);
+    const tomorrow = tmr.toISOString().slice(0, 10);
+
+    let todayCount = 0;
+    let reschedCount = 0;
+    let dropCount = 0;
+    msg.triage.items.forEach((item) => {
+      const act = decisions[item.id] ?? 'reschedule';
+      if (act === 'do_today') {
+        updateTask(item.id, {
+          dueDate: today,
+          deferredToSunday: false,
+          priority: 'Urgent',
+        });
+        todayCount++;
+      } else if (act === 'reschedule') {
+        updateTask(item.id, {
+          dueDate: tomorrow,
+          deferredToSunday: false,
+        });
+        reschedCount++;
+      } else {
+        deleteTask(item.id);
+        dropCount++;
+      }
+    });
+
+    const parts = [
+      todayCount ? `${todayCount} Do Today` : '',
+      reschedCount ? `${reschedCount} Rescheduled` : '',
+      dropCount ? `${dropCount} Dropped` : '',
+    ].filter(Boolean);
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId && m.triage
+          ? {
+              ...m,
+              triage: {
+                ...m.triage,
+                applied: true,
+                appliedSummary: parts.join(' · ') || 'Overdue tasks triaged',
+                canUndo: true,
+                previousState,
+              },
+            }
+          : m
+      )
+    );
+  };
+
+  const handleApplyDecisionOption = (messageId: string, optionId: string) => {
+    const msg = messages.find((m) => m.id === messageId);
+    const opt = msg?.decision?.options.find((o) => o.id === optionId);
+    if (!msg?.decision || !opt) return;
+    unlockAudioContext();
+    playTaskCompleteSound();
+    const previousState = structuredClone(state);
+    commitProposalActions(opt.actions);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId && m.decision
+          ? {
+              ...m,
+              decision: {
+                ...m.decision,
+                appliedOptionId: optionId,
+                previousState,
+              },
+            }
+          : m
+      )
+    );
+  };
+
+  const handleUndoInteractive = (
+    messageId: string,
+    kind: 'clarification' | 'breakdown' | 'triage' | 'decision'
+  ) => {
+    const msg = messages.find((m) => m.id === messageId);
+    if (!msg) return;
+    if (kind === 'clarification' && msg.clarification?.previousState) {
+      restoreStateSnapshot(msg.clarification.previousState);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.clarification
+            ? {
+                ...m,
+                clarification: {
+                  ...m.clarification,
+                  resolved: false,
+                  resolvedSummary: undefined,
+                  previousState: undefined,
+                },
+              }
+            : m
+        )
+      );
+    } else if (kind === 'breakdown' && msg.breakdown?.previousState) {
+      restoreStateSnapshot(msg.breakdown.previousState);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.breakdown
+            ? {
+                ...m,
+                breakdown: {
+                  ...m.breakdown,
+                  applied: false,
+                  appliedSummary: undefined,
+                  canUndo: false,
+                  previousState: undefined,
+                },
+              }
+            : m
+        )
+      );
+    } else if (kind === 'triage' && msg.triage?.previousState) {
+      restoreStateSnapshot(msg.triage.previousState);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.triage
+            ? {
+                ...m,
+                triage: {
+                  ...m.triage,
+                  applied: false,
+                  appliedSummary: undefined,
+                  canUndo: false,
+                  previousState: undefined,
+                },
+              }
+            : m
+        )
+      );
+    } else if (kind === 'decision' && msg.decision?.previousState) {
+      restoreStateSnapshot(msg.decision.previousState);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.decision
+            ? {
+                ...m,
+                decision: {
+                  ...m.decision,
+                  appliedOptionId: undefined,
+                  previousState: undefined,
+                },
+              }
+            : m
+        )
+      );
+    }
+  };
+
   const runLocalFallback = (
     prompt: string,
     conversationHistory: ChatMessage[]
@@ -924,6 +1481,10 @@ export function AiCopilotModal({
     text: string;
     highlights?: CopilotHighlightItem[];
     proposal?: ExecutionProposal;
+    clarification?: ClarificationPromptPayload;
+    breakdown?: ChatMessage['breakdown'];
+    triage?: ChatMessage['triage'];
+    decision?: StrategicDecisionPayload;
   } => {
     const raw = prompt.trim();
     const q = raw.toLowerCase();
@@ -933,7 +1494,1058 @@ export function AiCopilotModal({
     const tomorrowDate = new Date(todayDate);
     tomorrowDate.setDate(tomorrowDate.getDate() + 1);
     const tomorrow = tomorrowDate.toISOString().slice(0, 10);
-    const strictZone = zoneScope === 'All' ? undefined : zoneScope;
+    const isCrossZoneExplicit =
+      /\b(all zones|across zones|cross-zone|full day|full-day|entire day|whole week|all tasks)\b/i.test(
+        q
+      );
+    const strictZone: Zone | undefined = isCrossZoneExplicit
+      ? undefined
+      : zoneScope === 'All'
+        ? undefined
+        : zoneScope;
+
+    // 00. Multi-Item Brain Dump (e.g., "Spent 850 on groceries, 300 auto fare, and remind me to pay electricity bill tomorrow")
+    const splitClauses = raw
+      .split(/\s*(?:,|;|\band\b)\s*/i)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 4);
+    const hasMultiSignals =
+      splitClauses.length >= 2 &&
+      splitClauses.filter((c) =>
+        /\b(spent|paid|log|remind|task|buy|pay|\d{2,})\b/i.test(c)
+      ).length >= 2;
+    if (hasMultiSignals && !q.startsWith('/')) {
+      const inferExpenseCategory = (txt: string): string | null => {
+        const l = txt.toLowerCase();
+        if (/(grocer|veggie|milk|supermarket)/i.test(l)) return 'Home & Groceries';
+        if (/(auto|cab|uber|ola|petrol|fuel|fare|metro|bus|commute)/i.test(l))
+          return 'Fuel & Commute';
+        if (/(dinner|lunch|breakfast|coffee|tea|food|restaurant|swiggy|zomato)/i.test(l))
+          return 'Food & Dining';
+        if (/(electricity|water|wifi|broadband|internet|gas|rent|utility|bill)/i.test(l))
+          return 'Home & Utilities';
+        if (/(hosting|domain|saas|software|cloud|subscription)/i.test(l))
+          return 'Software & SaaS';
+        if (/(medicine|doctor|health|pharmacy|clinic)/i.test(l)) return 'Health';
+        return null;
+      };
+
+      const batchActions: CopilotAction[] = [];
+      let anyMissingCategory = false;
+      splitClauses.forEach((clause) => {
+        const cl = clause.toLowerCase();
+        const isRemindOrTask =
+          /\b(remind|todo|task)\b/i.test(cl) ||
+          (/^\s*(?:to\s+)?pay\b/i.test(cl) && !/\d{2,}/.test(cl));
+        const amtMatch = clause.replace(/,/g, '').match(/\b(\d{2,6})\b/);
+        if (!isRemindOrTask && amtMatch) {
+          const amt = Number(amtMatch[1]);
+          const cat = inferExpenseCategory(clause);
+          if (!cat) anyMissingCategory = true;
+          const cleanLabel =
+            clause
+              .replace(/\b(spent|paid|logged|log|on|for|rs\.?|inr)\b/gi, '')
+              .replace(/[₹$€]?\s*[\d,]+/g, '')
+              .trim() || cat || 'Expense';
+          batchActions.push({
+            type: 'add_transaction',
+            title: cleanLabel.charAt(0).toUpperCase() + cleanLabel.slice(1),
+            txType: 'Expense',
+            bucket: strictZone === 'Projects' ? 'Startup' : 'Personal',
+            category: cat ?? 'Needs Info',
+            amount: amt,
+            date: today,
+          });
+        } else {
+          const cleanTaskTitle = clause
+            .replace(/^(remind me to|remind to|remind me|task:?|to)\s+/i, '')
+            .replace(/\b(today|tomorrow)\b/gi, '')
+            .trim();
+          const taskDate = cl.includes('tomorrow') ? tomorrow : today;
+          const classified = classifyCaptureCrossZone(cleanTaskTitle, state);
+          batchActions.push({
+            type: 'CREATE_TASK',
+            title:
+              cleanTaskTitle.charAt(0).toUpperCase() + cleanTaskTitle.slice(1),
+            date: taskDate,
+            zone: classified?.zone ?? strictZone ?? 'Personal',
+            durationMinutes: classified?.durationMinutes ?? 20,
+            energy: 'Low Admin',
+            energyRequired: 'Recovery',
+          });
+        }
+      });
+
+      if (batchActions.length >= 2) {
+        if (anyMissingCategory) {
+          return {
+            headline: 'Confirm Brain Dump Items',
+            text: `Parsed ${batchActions.length} items from your note. Pick the missing expense category below to save all in 1 click:`,
+            clarification: {
+              type: 'clarification_prompt',
+              draft_summary: `Brain Dump · ${batchActions.length} items`,
+              draft_data: {
+                log_type: 'multi_capture',
+                date: today,
+                zone: strictZone ?? 'Personal',
+                batchItems: batchActions,
+              },
+              missing_fields: [
+                {
+                  key: 'category',
+                  label: 'Category for uncategorized expense',
+                  control: 'dropdown',
+                  required: true,
+                  options: [
+                    'Food & Dining',
+                    'Fuel & Commute',
+                    'Home & Groceries',
+                    'Home & Utilities',
+                    'Shopping',
+                    'Health',
+                    'Other',
+                  ],
+                },
+                {
+                  key: 'workspace',
+                  label: 'Workspace',
+                  control: 'chips',
+                  required: true,
+                  default: strictZone ?? 'Personal',
+                  options: ['Personal', 'Work', 'Projects'],
+                },
+              ],
+            },
+          };
+        }
+
+        const prop = buildProposalFromActions(
+          `Save ${batchActions.length} Brain Dump Items`,
+          batchActions,
+          'dashboard',
+          [
+            {
+              id: makeCopilotId('st-bd'),
+              description: `Split brain dump into ${batchActions.length} discrete items`,
+              zone: toBadgeZone(strictZone ?? 'Personal'),
+              completed: true,
+            },
+          ]
+        );
+        return {
+          headline: `Split into ${batchActions.length} Items`,
+          text: 'Review the parsed expense logs and tasks below, then click Apply Change to save all at once:',
+          proposal: prop,
+        };
+      }
+    }
+
+    // 0C. Habit, Health & Routine Check-ins (e.g., "Log morning workout done", "Watered balcony plants", "Cooked breakfast")
+    if (
+      /\b(workout|walk|run|yoga|gym|meditat|watered\s+.*plant|balcony\s+plant|cooked\s+breakfast|morning\s+routine|habit)\b/i.test(
+        q
+      ) &&
+      !q.includes('schedule') &&
+      !q.includes('remind')
+    ) {
+      const cleanHabit = raw
+        .replace(/^(log|mark|completed|finished|did)\s+/i, '')
+        .replace(/\s+(done|completed|today)$/i, '')
+        .trim();
+      const habitTitle =
+        cleanHabit.charAt(0).toUpperCase() + cleanHabit.slice(1);
+      const previousState = structuredClone(state);
+      const existingHabit = state.habits.find(
+        (h) =>
+          h.title.toLowerCase().includes(cleanHabit.toLowerCase()) ||
+          cleanHabit.toLowerCase().includes(h.title.toLowerCase())
+      );
+      if (existingHabit) {
+        if (!existingHabit.completedToday) toggleHabit(existingHabit.id);
+      } else {
+        addHabit(habitTitle, 'Personal Routine');
+      }
+      const nextStreak = existingHabit
+        ? existingHabit.completedToday
+          ? existingHabit.streakDays
+          : existingHabit.streakDays + 1
+        : 1;
+      const receiptProp: ExecutionProposal = {
+        id: makeCopilotId('prop-hab'),
+        title: 'Routine Check-In',
+        steps: [
+          {
+            id: makeCopilotId('st-hab'),
+            description: `Logged "${habitTitle}" under Personal`,
+            zone: 'Personal',
+            completed: true,
+          },
+        ],
+        diffs: [
+          {
+            id: makeCopilotId('diff-hab'),
+            zone: 'Personal',
+            itemTitle: habitTitle,
+            currentValue: 'Pending today',
+            proposedValue: `Done · ${nextStreak}d streak`,
+            action: {
+              type: 'LOG_HABIT',
+              habitTitle,
+              zone: 'Personal',
+            },
+          },
+        ],
+        status: 'applied',
+        appliedSummary: `Logged "${habitTitle}" under Personal (${nextStreak}d streak)`,
+        previousState,
+        targetView: 'life',
+      };
+      setProposals((prev) => ({ ...prev, [receiptProp.id]: receiptProp }));
+      return {
+        headline: 'Routine Logged',
+        text: `Checked in "${habitTitle}" under Personal.`,
+        proposal: receiptProp,
+      };
+    }
+
+    // 0D. Time & Deep-Work Logging (e.g., "Log 2.5 hours on landing page design under Projects")
+    const timeLogMatch = raw.match(
+      /\b(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|mins?|minutes?)\b/i
+    );
+    if (
+      timeLogMatch &&
+      /\b(log|logged|track|worked|spent)\b/i.test(q) &&
+      !/[₹$€]\s*\d/.test(raw) &&
+      !q.includes('expense') &&
+      !q.includes('payment')
+    ) {
+      const numVal = Number(timeLogMatch[1]);
+      const isHours = /^h/i.test(timeLogMatch[2]);
+      const mins = Math.max(
+        5,
+        Math.round(isHours ? numVal * 60 : numVal)
+      );
+      const targetZone: Zone = /\bprojects?\b/i.test(q)
+        ? 'Projects'
+        : /\bwork|office\b/i.test(q)
+          ? 'Work'
+          : /\bpersonal\b/i.test(q)
+            ? 'Personal'
+            : strictZone ?? state.activeZone;
+      const zoneProjects = state.projects.filter(
+        (p) => resolveProjectZone(p) === targetZone && p.status !== 'Parked'
+      );
+      const matchedProj = zoneProjects.find((p) =>
+        q.includes(p.name.toLowerCase())
+      );
+      const cleanTitle =
+        raw
+          .replace(/^(log|logged|track|worked|spent)\s+/i, '')
+          .replace(/\b\d+(?:\.\d+)?\s*(hours?|hrs?|h|mins?|minutes?)\b/i, '')
+          .replace(/\b(on|for|under|in)\s+(projects?|work|personal)\b/gi, '')
+          .replace(/^(on|for)\s+/i, '')
+          .trim() || 'Focused work session';
+
+      if (!matchedProj && zoneProjects.length > 0) {
+        return {
+          headline: 'Assign Project for Time Log',
+          text: `Captured ${isHours ? `${numVal}h` : `${mins}m`} for "${cleanTitle}" in ${targetZone}. Pick the active project below:`,
+          clarification: {
+            type: 'clarification_prompt',
+            draft_summary: `Time Log · ${isHours ? `${numVal}h` : `${mins}m`} · ${targetZone}`,
+            draft_data: {
+              log_type: 'time_log',
+              title: cleanTitle,
+              durationMinutes: mins,
+              hours: isHours ? numVal : Number((mins / 60).toFixed(2)),
+              zone: targetZone,
+              date: today,
+            },
+            missing_fields: [
+              {
+                key: 'projectId',
+                label: `${targetZone} Project`,
+                control: 'dropdown',
+                required: true,
+                options: zoneProjects.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                })),
+              },
+              {
+                key: 'workspace',
+                label: 'Workspace',
+                control: 'chips',
+                required: true,
+                default: targetZone,
+                options: ['Personal', 'Work', 'Projects'],
+              },
+            ],
+          },
+        };
+      }
+
+      const prop = buildProposalFromActions(
+        'Log Focus Time',
+        [
+          {
+            type: 'LOG_TIME',
+            title: cleanTitle,
+            durationMinutes: mins,
+            zone: targetZone,
+            projectId: matchedProj?.id,
+            projectTag: matchedProj?.name,
+            date: today,
+          },
+        ],
+        'reports'
+      );
+      return {
+        headline: 'Time Log Ready',
+        text: `Ready to record ${mins >= 60 ? `${(mins / 60).toFixed(1)}h` : `${mins}m`} on "${cleanTitle}" (${matchedProj?.name ?? targetZone}).`,
+        proposal: prop,
+      };
+    }
+
+    // 0E. Incomplete vs. Complete Expense & Income Logs
+    if (
+      q.startsWith('/expense') ||
+      q.includes('log asset payment') ||
+      q.startsWith('log ₹') ||
+      q.startsWith('log $') ||
+      q.startsWith('spent ') ||
+      /\b(add a log|log of|expense|expenses|received\s+\d+|income\s+\d+|payment\s+received)\b/i.test(
+        q
+      )
+    ) {
+      const numMatch = raw.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
+      const amount = numMatch ? Math.round(Number(numMatch[1])) : 1200;
+      const isIncome = /\b(received|income|earned|salary|payout|refund)\b/i.test(
+        q
+      );
+      const txType: 'Income' | 'Expense' = isIncome ? 'Income' : 'Expense';
+      const inferredZone: Zone | null = /\bpersonal\b/i.test(q)
+        ? 'Personal'
+        : /\bprojects?\b/i.test(q)
+          ? 'Projects'
+          : /\bwork|office\b/i.test(q)
+            ? 'Work'
+            : null;
+      const inferredCategory = (() => {
+        if (/(petrol|diesel|fuel|auto|cab|uber|ola|commute|metro)/i.test(q))
+          return 'Fuel & Commute';
+        if (/(hosting|domain|saas|software|tool|cloud|aws|vercel)/i.test(q))
+          return 'Software & SaaS';
+        if (/(grocer|milk|veggie|supermarket)/i.test(q))
+          return 'Home & Groceries';
+        if (/(dinner|lunch|breakfast|coffee|food|swiggy|zomato)/i.test(q))
+          return 'Food & Dining';
+        if (/(ads|marketing|meta ads|google ads)/i.test(q))
+          return 'Ads & Marketing';
+        if (/(electricity|water|wifi|rent|repair|utility)/i.test(q))
+          return 'Home & Utilities';
+        if (/(health|doctor|medicine|pharmacy)/i.test(q)) return 'Health';
+        if (/(client|retainer|consulting|sales|template)/i.test(q))
+          return 'Client Payment';
+        if (/(salary|bonus)/i.test(q)) return 'Salary';
+        if (q.includes('log asset payment') || currentView === 'assets')
+          return 'Property & Plot';
+        return null;
+      })();
+
+      const cleanTitle =
+        raw
+          .replace(/^\/expense\s*/i, '')
+          .replace(/^(add a log of|add log|log|spent|paid|received)\s*/i, '')
+          .replace(/[₹$€]?\s*[\d,]+/g, '')
+          .replace(/\b(expenses?|income|payment|on|for|under)\b/gi, '')
+          .replace(/\b(personal|work|projects?)\b/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim() || inferredCategory || (isIncome ? 'Payment Received' : 'Expense');
+
+      if (!inferredCategory || (!inferredZone && !q.startsWith('/expense'))) {
+        const defaultZone = inferredZone ?? strictZone ?? 'Personal';
+        const missingFields: ClarificationPromptPayload['missing_fields'] = [];
+        if (!inferredCategory) {
+          missingFields.push({
+            key: 'category',
+            label: 'Category',
+            control: 'dropdown',
+            required: true,
+            options: [
+              'Food & Dining',
+              'Fuel & Commute',
+              'Home & Groceries',
+              'Home & Utilities',
+              'Software & SaaS',
+              'Shopping',
+              'Health',
+              'Other',
+            ],
+          });
+        }
+        if (!inferredZone) {
+          missingFields.push({
+            key: 'workspace',
+            label: 'Workspace',
+            control: 'chips',
+            required: true,
+            default: defaultZone,
+            options: ['Personal', 'Work', 'Projects'],
+          });
+        }
+        return {
+          headline: 'Complete This Log',
+          text: `Locked ${txType.toLowerCase()} amount (${formatMoney(amount, state.currency)}). Select the missing details below:`,
+          clarification: {
+            type: 'clarification_prompt',
+            draft_summary: `${txType} · ${formatMoney(amount, state.currency)}`,
+            draft_data: {
+              log_type: isIncome ? 'income' : 'expense',
+              amount,
+              title: cleanTitle,
+              date: today,
+              zone: defaultZone,
+            },
+            missing_fields: missingFields,
+          },
+        };
+      }
+
+      const resolvedZone = inferredZone ?? 'Personal';
+      const resolvedCat = inferredCategory ?? 'General';
+      const previousState = structuredClone(state);
+      addTransaction({
+        title: cleanTitle,
+        type: txType,
+        bucket: resolvedZone === 'Projects' ? 'Startup' : 'Personal',
+        category: resolvedCat,
+        amount,
+        date: today,
+        recurring: false,
+      });
+      const receiptProp: ExecutionProposal = {
+        id: makeCopilotId('prop-tx'),
+        title: 'Cashflow Receipt',
+        steps: [
+          {
+            id: makeCopilotId('st-tx'),
+            description: `Saved ${txType.toLowerCase()} to ${resolvedZone} (${resolvedCat})`,
+            zone: 'Finances',
+            completed: true,
+          },
+        ],
+        diffs: [
+          {
+            id: makeCopilotId('diff-tx'),
+            zone: 'Finances',
+            itemTitle: cleanTitle,
+            currentValue: 'Not logged',
+            proposedValue: `${txType === 'Income' ? '+' : '-'}${formatMoney(amount, state.currency)} · ${resolvedCat}`,
+            action: {
+              type: 'add_transaction',
+              title: cleanTitle,
+              txType,
+              bucket: resolvedZone === 'Projects' ? 'Startup' : 'Personal',
+              category: resolvedCat,
+              amount,
+              date: today,
+            },
+          },
+        ],
+        status: 'applied',
+        appliedSummary: `Saved ${formatMoney(amount, state.currency)} (${resolvedCat}) under ${resolvedZone} · Today`,
+        previousState,
+        targetView: 'finance',
+      };
+      setProposals((prev) => ({ ...prev, [receiptProp.id]: receiptProp }));
+      return {
+        headline: 'Saved Receipt',
+        text: `Recorded ${formatMoney(amount, state.currency)} under ${resolvedZone} (${resolvedCat}).`,
+        proposal: receiptProp,
+      };
+    }
+
+    // 0F. Deep Analysis: Expense & Spend Insights
+    if (
+      /\b(analyze|analyse|breakdown|overspend|overspending|spend insights?|spending)\b/i.test(
+        q
+      ) &&
+      /\b(expense|expenses|spend|spending|money|budget|month)\b/i.test(q)
+    ) {
+      const expenses = state.transactions.filter((t) => t.type === 'Expense');
+      const totalSpend = expenses.reduce((s, t) => s + t.amount, 0);
+      const byCat = new Map<string, number>();
+      expenses.forEach((t) => {
+        byCat.set(t.category || 'Other', (byCat.get(t.category || 'Other') ?? 0) + t.amount);
+      });
+      const topDrivers = [...byCat.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3);
+      return {
+        headline: 'Monthly Spend Insights',
+        text:
+          expenses.length > 0
+            ? `Total expenses tracked: ${formatMoney(totalSpend, state.currency)} across ${expenses.length} entries. Top driver is ${topDrivers[0][0]} (${Math.round((topDrivers[0][1] / Math.max(1, totalSpend)) * 100)}%). Concrete action: cap discretionary ${topDrivers[0][0]} by 15% this month to save ~${formatMoney(Math.round(topDrivers[0][1] * 0.15), state.currency)}.`
+            : 'No expenses logged yet this month. Use quick capture (e.g., "Log 500 petrol under Personal") to track spend.',
+        highlights: topDrivers.map(([cat, amt], idx) => ({
+          label: `TOP #${idx + 1}`,
+          title: cat,
+          meta: `${formatMoney(amt, state.currency)} · ${Math.round((amt / Math.max(1, totalSpend)) * 100)}% of spend`,
+          tone: idx === 0 ? 'rose' : idx === 1 ? 'amber' : 'violet',
+          view: 'finance' as ViewId,
+        })),
+      };
+    }
+
+    // 0G. Deep Analysis: Workload & Burnout Diagnosis
+    if (
+      /\b(overcommitted|workload|burnout|capacity|analyze my week|analyse my week)\b/i.test(
+        q
+      )
+    ) {
+      const openTasks = state.tasks.filter((t) => t.status === 'Todo');
+      const totalTaskMins = openTasks.reduce(
+        (s, t) => s + (t.durationMinutes || 30),
+        0
+      );
+      const minsByZone: Record<Zone, number> = {
+        Work: 0,
+        Projects: 0,
+        Personal: 0,
+      };
+      openTasks.forEach((t) => {
+        const z = t.zone ?? 'Personal';
+        minsByZone[z] += t.durationMinutes || 30;
+      });
+      const totalHours = (totalTaskMins / 60).toFixed(1);
+      const weeklyAvailHours = 18;
+      const overloaded = totalTaskMins / 60 > weeklyAvailHours;
+      const lowPrioTasks = openTasks
+        .filter((t) => t.priority === 'Low' || t.priority === 'Medium')
+        .slice(0, 3);
+      const prop =
+        lowPrioTasks.length > 0
+          ? buildProposalFromActions(
+              'Defer Low-Leverage Tasks',
+              lowPrioTasks.map((t) => ({
+                type: 'defer_task',
+                taskId: t.id,
+                title: t.title,
+                zone: t.zone ?? 'Projects',
+              })),
+              'dashboard'
+            )
+          : undefined;
+      return {
+        headline: overloaded
+          ? 'Capacity Alert: Slightly Overcommitted'
+          : 'Weekly Workload Balanced',
+        text: `${openTasks.length} open tasks require ~${totalHours}h (Work ${(minsByZone.Work / 60).toFixed(1)}h · Projects ${(minsByZone.Projects / 60).toFixed(1)}h · Personal ${(minsByZone.Personal / 60).toFixed(1)}h) against ~${weeklyAvailHours}h open focus capacity.${overloaded && lowPrioTasks.length > 0 ? ' Review below to defer lower-priority items:' : ''}`,
+        highlights: [
+          {
+            label: 'WORK',
+            title: 'Work Queue Load',
+            meta: `${(minsByZone.Work / 60).toFixed(1)}h open`,
+            tone: 'blue',
+            view: 'dashboard',
+          },
+          {
+            label: 'PROJECTS',
+            title: 'Side Projects Load',
+            meta: `${(minsByZone.Projects / 60).toFixed(1)}h open`,
+            tone: 'emerald',
+            view: 'startups',
+          },
+          {
+            label: 'PERSONAL',
+            title: 'Personal Queue Load',
+            meta: `${(minsByZone.Personal / 60).toFixed(1)}h open`,
+            tone: 'amber',
+            view: 'life',
+          },
+        ],
+        proposal: overloaded ? prop : undefined,
+      };
+    }
+
+    // 0H. Strategic Trade-Off Decision Support
+    if (
+      /\b(should i|trade-?off|weekend|worth spending)\b/i.test(q) &&
+      /\b(or|rest|resting|catching up|projects?|personal|feature)\b/i.test(q)
+    ) {
+      const projOpen = state.tasks.filter(
+        (t) => t.status === 'Todo' && (t.zone ?? 'Personal') === 'Projects'
+      );
+      const persOpen = state.tasks.filter(
+        (t) => t.status === 'Todo' && (t.zone ?? 'Personal') === 'Personal'
+      );
+      const recentFocusMins = state.focusLogs.reduce(
+        (s, l) => s + l.actualMinutes,
+        0
+      );
+      const heavyProjTasks = projOpen
+        .filter((t) => t.energy === 'High Build' || t.durationMinutes >= 45)
+        .slice(0, 2);
+      const preferRest = isRecovery || projOpen.length <= 2 || persOpen.length >= 3;
+
+      return {
+        headline: 'Weekend Trade-Off Analysis',
+        text: 'Structured recommendation using your live task queue and recent focus load:',
+        decision: {
+          recommendation: preferRest
+            ? 'Split the weekend: Protect Personal rest & errands first, and run one focused 90m Projects sprint Sunday morning.'
+            : 'Commit Sunday morning (2h) to your top Projects milestone while keeping Saturday afternoon free for Personal recovery.',
+          factors: [
+            `Projects queue: ${projOpen.length} open task(s) · Personal queue: ${persOpen.length} open task(s)`,
+            `Recent focus logged: ${(recentFocusMins / 60).toFixed(1)}h across ${state.focusLogs.length} session(s)`,
+            `Active energy status: ${isRecovery ? 'Low energy (Recovery Mode)' : 'Normal / High focus'}`,
+          ],
+          tradeOffs: {
+            gain: preferRest
+              ? 'Clears personal errands and avoids Monday burnout'
+              : 'Moves core Projects milestone forward without weekday rush',
+            slip: preferRest
+              ? 'Heavy Projects build items shift cleanly to next week'
+              : 'Less unplanned weekend downtime on Sunday morning',
+          },
+          options: [
+            {
+              id: 'opt_protect_personal',
+              label: 'Protect Personal & Defer Heavy Builds',
+              summary: 'Defer heavy Projects tasks to Sunday focus and clear Personal queue',
+              actions:
+                heavyProjTasks.length > 0
+                  ? heavyProjTasks.map((t) => ({
+                      type: 'defer_task',
+                      taskId: t.id,
+                      title: t.title,
+                      zone: 'Projects',
+                    }))
+                  : [
+                      {
+                        type: 'CREATE_EVENT',
+                        title: 'Protected Weekend Rest & Personal Reset',
+                        date: tomorrow,
+                        startTime: '10:00',
+                        durationMinutes: 120,
+                        zone: 'Personal',
+                      },
+                    ],
+            },
+            {
+              id: 'opt_sunday_sprint',
+              label: 'Book 90m Sunday Projects Sprint',
+              summary: 'Lock Sunday 9:00 AM - 10:30 AM for top Projects build',
+              actions: [
+                {
+                  type: 'CREATE_EVENT',
+                  title: heavyProjTasks[0]?.title || 'Weekend Projects Deep Focus',
+                  date: tomorrow,
+                  startTime: '09:00',
+                  durationMinutes: 90,
+                  zone: 'Projects',
+                },
+              ],
+            },
+          ],
+        },
+      };
+    }
+
+    // 0I. Weekly / End-of-Day Review
+    if (/\b(weekly review|end of day review|eod review|day review)\b/i.test(q)) {
+      const doneTasks = state.tasks.filter((t) => t.status === 'Completed');
+      const overdueTasks = state.tasks.filter(
+        (t) => t.status === 'Todo' && t.dueDate && t.dueDate < today
+      );
+      const totalFocusMins = state.focusLogs.reduce(
+        (s, l) => s + l.actualMinutes,
+        0
+      );
+      const topNext = state.tasks
+        .filter(
+          (t) =>
+            t.status === 'Todo' &&
+            (!strictZone || (t.zone ?? state.activeZone) === strictZone)
+        )
+        .slice(0, 3);
+      return {
+        headline: 'Weekly Review Summary',
+        text: `Completed ${doneTasks.length} task(s) (${(totalFocusMins / 60).toFixed(1)}h focused). ${overdueTasks.length} overdue item(s) need triage. Suggested starting queue for tomorrow:`,
+        highlights: [
+          {
+            label: 'WINS',
+            title: `${doneTasks.length} Completed Tasks`,
+            meta: `${(totalFocusMins / 60).toFixed(1)}h total focus time logged`,
+            tone: 'emerald',
+            view: 'reports',
+          },
+          {
+            label: 'ATTENTION',
+            title: `${overdueTasks.length} Slipped / Overdue`,
+            meta:
+              overdueTasks.length > 0
+                ? 'Type "Clean up my overdue tasks" to triage'
+                : 'Zero slipped tasks',
+            tone: overdueTasks.length > 0 ? 'amber' : 'blue',
+            view: 'dashboard',
+          },
+          ...topNext.map((t) => ({
+            label: (t.zone ?? 'Personal').toUpperCase(),
+            title: `Next: ${t.title}`,
+            meta: `${t.durationMinutes}m · ${t.priority}`,
+            tone: 'violet' as const,
+            view: 'dashboard' as ViewId,
+          })),
+        ],
+      };
+    }
+
+    // 0J. Goal Breakdown
+    if (
+      /\b(break down|breakdown|sub-?tasks|split into tasks|steps for)\b/i.test(
+        q
+      )
+    ) {
+      const goalTitle =
+        raw
+          .replace(/^(please\s+)?(break\s+down|breakdown|split)\s+/i, '')
+          .replace(/\s+into\s+(sub-?)?tasks$/i, '')
+          .trim() || 'Launch project milestone';
+      const targetZone: Zone = /\bwork|office|client\b/i.test(q)
+        ? 'Work'
+        : /\bpersonal|home|trip\b/i.test(q)
+          ? 'Personal'
+          : strictZone ?? 'Projects';
+      const items: BreakdownTaskDraft[] = [
+        {
+          id: makeCopilotId('bd-1'),
+          title: `Outline core goal & checklist for ${goalTitle}`,
+          durationMinutes: 20,
+          energyLabel: 'Low energy',
+          zone: targetZone,
+          selected: true,
+        },
+        {
+          id: makeCopilotId('bd-2'),
+          title: `Draft main content / wireframe for ${goalTitle}`,
+          durationMinutes: 60,
+          energyLabel: 'High focus',
+          zone: targetZone,
+          selected: true,
+        },
+        {
+          id: makeCopilotId('bd-3'),
+          title: `Build & integrate key assets for ${goalTitle}`,
+          durationMinutes: 45,
+          energyLabel: 'Medium',
+          zone: targetZone,
+          selected: true,
+        },
+        {
+          id: makeCopilotId('bd-4'),
+          title: `QA test mobile & desktop flow for ${goalTitle}`,
+          durationMinutes: 25,
+          energyLabel: 'Medium',
+          zone: targetZone,
+          selected: true,
+        },
+        {
+          id: makeCopilotId('bd-5'),
+          title: `Publish & verify final live link`,
+          durationMinutes: 15,
+          energyLabel: 'Low energy',
+          zone: targetZone,
+          selected: true,
+        },
+      ];
+      return {
+        headline: `Action Plan: ${goalTitle}`,
+        text: `Broke "${goalTitle}" into ${items.length} concrete steps for ${targetZone}. Uncheck any you don't need and click Add to save:`,
+        breakdown: { items },
+      };
+    }
+
+    // 0K. Overdue Task Triage
+    if (/\b(overdue|stale|backlog cleanup|clean up.*tasks?)\b/i.test(q)) {
+      const candidates = state.tasks
+        .filter(
+          (t) =>
+            t.status === 'Todo' &&
+            (!strictZone || (t.zone ?? state.activeZone) === strictZone) &&
+            ((t.dueDate && t.dueDate < today) || (t.snoozeCount ?? 0) >= 1)
+        )
+        .slice(0, 6);
+      const fallbackTodo =
+        candidates.length > 0
+          ? candidates
+          : state.tasks
+              .filter(
+                (t) =>
+                  t.status === 'Todo' &&
+                  (!strictZone || (t.zone ?? state.activeZone) === strictZone)
+              )
+              .slice(0, 4);
+      if (fallbackTodo.length === 0) {
+        return {
+          headline: 'Backlog Is Clean',
+          text: `No overdue or stale tasks found in ${strictZone ?? 'any workspace'}.`,
+        };
+      }
+      return {
+        headline: `Overdue Triage (${fallbackTodo.length})`,
+        text: 'Pick Do Today, Reschedule, or Drop for each task and apply in one click:',
+        triage: {
+          items: fallbackTodo.map((t) => ({
+            id: t.id,
+            title: t.title,
+            zone: t.zone ?? state.activeZone,
+            dueDate: t.dueDate,
+            priority: t.priority,
+            decision: t.priority === 'Urgent' ? 'do_today' : 'reschedule',
+          })),
+        },
+      };
+    }
+
+    // 0L. Safe Deletion
+    if (
+      /\b(delete|remove|purge|clear)\b.*\b(cancelled|canceled|trashed|deleted)\b/i.test(
+        q
+      )
+    ) {
+      const cancelledTasks = state.tasks.filter(
+        (t) =>
+          t.status === 'Deleted' ||
+          t.priority?.toLowerCase() === 'cancelled' ||
+          t.title.toLowerCase().includes('cancelled')
+      );
+      if (cancelledTasks.length === 0) {
+        return {
+          headline: 'Nothing to Delete',
+          text: 'No cancelled or trashed tasks found in your workspace.',
+        };
+      }
+      const prop = buildProposalFromActions(
+        `Confirm Permanent Removal (${cancelledTasks.length})`,
+        [
+          {
+            type: 'SAFE_DELETE_TASKS',
+            title: `Permanently delete ${cancelledTasks.length} cancelled/trashed task(s)`,
+            taskIds: cancelledTasks.map((t) => t.id),
+            zone: strictZone ?? state.activeZone,
+          },
+        ],
+        'dashboard',
+        cancelledTasks.slice(0, 4).map((t) => ({
+          id: makeCopilotId('st-del'),
+          description: `Affected: ${t.title}`,
+          zone: toBadgeZone(t.zone ?? 'Personal'),
+          completed: true,
+        }))
+      );
+      return {
+        headline: 'Confirm Safe Deletion',
+        text: `Found ${cancelledTasks.length} task(s): ${cancelledTasks
+          .slice(0, 5)
+          .map((t) => `"${t.title}"`)
+          .join(', ')}. Review and click Apply Change to permanently remove:`,
+        proposal: prop,
+      };
+    }
+
+    // 0M. Single & Bulk Updates + Ambiguous Disambiguation
+    if (
+      /\b(push|move)\b.*\bunfinished\b.*\btomorrow\b/i.test(q) ||
+      /\b(push|move)\b.*\btoday\b.*\btomorrow\b/i.test(q)
+    ) {
+      const todayTodo = state.tasks.filter(
+        (t) =>
+          t.status === 'Todo' &&
+          (!strictZone || (t.zone ?? state.activeZone) === strictZone) &&
+          (!t.dueDate || t.dueDate <= today)
+      );
+      if (todayTodo.length === 0) {
+        return {
+          headline: 'No Tasks to Move',
+          text: `All tasks for today in ${strictZone ?? 'your workspace'} are already cleared.`,
+        };
+      }
+      const prop = buildProposalFromActions(
+        `Move ${todayTodo.length} Task(s) to Tomorrow`,
+        [
+          {
+            type: 'BULK_UPDATE_TASKS',
+            title: `Push ${todayTodo.length} unfinished task(s) to tomorrow`,
+            taskIds: todayTodo.map((t) => t.id),
+            targetDate: tomorrow,
+            zone: strictZone ?? state.activeZone,
+            diffFrom: `${todayTodo.length} open today`,
+            diffTo: `Due ${tomorrow}`,
+          },
+        ],
+        'dashboard'
+      );
+      return {
+        headline: 'Bulk Reschedule Ready',
+        text: `Ready to move ${todayTodo.length} unfinished task(s) to tomorrow (${tomorrow}).`,
+        proposal: prop,
+      };
+    }
+
+    if (/\bmark\b.+\b(as\s+)?done\b/i.test(q)) {
+      const targetPhrase = raw
+        .replace(/^mark\s+/i, '')
+        .replace(/\s+(as\s+)?done$/i, '')
+        .trim()
+        .toLowerCase();
+      const matches = state.tasks.filter(
+        (t) =>
+          t.status === 'Todo' &&
+          t.title.toLowerCase().includes(targetPhrase)
+      );
+      if (matches.length === 1) {
+        const prop = buildProposalFromActions(
+          `Complete: ${matches[0].title}`,
+          [
+            {
+              type: 'COMPLETE_TASK',
+              taskId: matches[0].id,
+              title: matches[0].title,
+              zone: matches[0].zone ?? 'Personal',
+            },
+          ],
+          'dashboard'
+        );
+        return {
+          headline: 'Mark Task Done',
+          text: `Confirm marking "${matches[0].title}" as complete:`,
+          proposal: prop,
+        };
+      }
+    }
+
+    if (
+      /\breschedule\b/i.test(q) &&
+      !/\d{1,2}(:\d{2})?\s*(am|pm)/i.test(q)
+    ) {
+      const kw = raw
+        .replace(/^(please\s+)?reschedule\s+(the\s+)?/i, '')
+        .replace(/\s+task$/i, '')
+        .trim()
+        .toLowerCase();
+      const matchingTasks = state.tasks.filter(
+        (t) =>
+          t.status === 'Todo' &&
+          kw.length >= 3 &&
+          t.title.toLowerCase().includes(kw)
+      );
+      if (matchingTasks.length >= 2) {
+        return {
+          headline: 'Which Task Should I Reschedule?',
+          text: `Found ${matchingTasks.length} matching tasks for "${kw}". Pick the exact one:`,
+          clarification: {
+            type: 'clarification_prompt',
+            draft_summary: `Reschedule · ${matchingTasks.length} matches`,
+            draft_data: {
+              log_type: 'task_reschedule',
+              date: tomorrow,
+              candidateTasks: matchingTasks.map((t) => ({
+                id: t.id,
+                title: t.title,
+                zone: t.zone ?? state.activeZone,
+                dueDate: t.dueDate,
+              })),
+            },
+            missing_fields: [
+              {
+                key: 'taskId',
+                label: 'Select matching task',
+                control: 'radio',
+                required: true,
+                options: matchingTasks.map((t) => ({
+                  value: t.id,
+                  label: t.title,
+                  meta: `${t.zone ?? state.activeZone}${t.dueDate ? ` · ${t.dueDate}` : ''}`,
+                })),
+              },
+            ],
+          },
+        };
+      }
+    }
+
+    // 0N. Scoped "What's left today?", Energy Filtering ("I'm tired"), and Window ("45 minutes free")
+    const isTiredPrompt =
+      /\b(i'm tired|im tired|low energy|low-energy|exhausted|drained)\b/i.test(
+        q
+      );
+    const freeMinMatch = q.match(
+      /\b(\d{1,3})\s*(?:min|mins|minutes?)\s*(?:free|available|left|window)\b/i
+    );
+    if (
+      q.includes("what's left") ||
+      q.includes('whats left') ||
+      q.includes('left today') ||
+      q.includes('plan my day') ||
+      isTiredPrompt ||
+      Boolean(freeMinMatch)
+    ) {
+      const scopedZone = isCrossZoneExplicit
+        ? undefined
+        : strictZone ?? state.activeZone;
+      const maxWindow = freeMinMatch ? Number(freeMinMatch[1]) : undefined;
+      const pool = state.tasks.filter((t) => {
+        if (t.status !== 'Todo') return false;
+        if (scopedZone && (t.zone ?? state.activeZone) !== scopedZone)
+          return false;
+        if (isTiredPrompt && (t.energy === 'High Build' || t.energyRequired === 'Deep Focus'))
+          return false;
+        if (maxWindow && (t.durationMinutes || 30) > maxWindow) return false;
+        return true;
+      });
+      const ranked = [...pool]
+        .sort((a, b) => {
+          const pScore = (p?: string) =>
+            p === 'Urgent' ? 3 : p === 'High' ? 2 : p === 'Medium' ? 1 : 0;
+          return pScore(b.priority) - pScore(a.priority);
+        })
+        .slice(0, freeMinMatch || isTiredPrompt ? 3 : 6);
+
+      if (ranked.length === 0) {
+        return {
+          headline: `Nothing Left (${scopedZone ?? 'All Zones'})`,
+          text: isTiredPrompt
+            ? `No light, low-energy tasks remaining in ${scopedZone ?? 'your queue'} — take a rest!`
+            : `All matching tasks in ${scopedZone ?? 'your workspace'} are cleared.`,
+        };
+      }
+      return {
+        headline: isTiredPrompt
+          ? `Low-Energy Wins (${scopedZone ?? 'All Zones'})`
+          : freeMinMatch
+            ? `Best Picks for Your ${freeMinMatch[1]}m Window`
+            : `Left Today · ${scopedZone ?? 'All Zones'}`,
+        text: isTiredPrompt
+          ? 'Filtered out heavy analytical tasks and kept only quick, low-friction items:'
+          : freeMinMatch
+            ? `Ranked top ${ranked.length} task(s) fitting <=${freeMinMatch[1]}m by deadline & priority:`
+            : `Showing ${ranked.length} open task(s) in ${scopedZone ?? 'Work, Projects & Personal'}:`,
+        highlights: ranked.map((t, idx) => ({
+          label: `#${idx + 1} · ${t.zone ?? state.activeZone}`,
+          title: t.title,
+          meta: `${t.durationMinutes}m · ${t.energy === 'High Build' ? 'High focus' : t.energy === 'Medium Ops' ? 'Medium' : 'Quick win'}${t.dueDate === today ? ' · Due today' : ''}`,
+          tone:
+            (t.zone ?? state.activeZone) === 'Work'
+              ? 'blue'
+              : (t.zone ?? state.activeZone) === 'Projects'
+                ? 'emerald'
+                : 'amber',
+          view: 'dashboard' as ViewId,
+        })),
+      };
+    }
 
     // 0A. /rebalance or "Work ran late (+45m)" -> Proposal Execution Card
     if (
@@ -1045,50 +2657,7 @@ export function AiCopilotModal({
       };
     }
 
-    if (
-      q.startsWith('/expense') ||
-      q.includes('log asset payment') ||
-      q.startsWith('log ₹') ||
-      q.startsWith('log $') ||
-      q.startsWith('spent ')
-    ) {
-      const numMatch = raw.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
-      const amount = numMatch ? Math.round(Number(numMatch[1])) : 1200;
-      const cleanTitle =
-        raw
-          .replace(/^\/expense\s*/i, '')
-          .replace(/^log\s*/i, '')
-          .replace(/[₹$€]\s*[\d,]+/g, '')
-          .trim() || 'Recorded Expense';
-      const prop = buildProposalFromActions(
-        'Log Cashflow Transaction',
-        [
-          {
-            type: 'add_transaction',
-            title: cleanTitle,
-            txType: 'Expense',
-            bucket: currentView === 'assets' ? 'Joint' : 'Personal',
-            category: currentView === 'assets' ? 'Property & Plot' : 'General',
-            amount,
-            date: today,
-          },
-        ],
-        'finance',
-        [
-          {
-            id: makeCopilotId('st-tx'),
-            description: 'Parsed amount and assigned wallet bucket',
-            zone: 'Finances',
-            completed: true,
-          },
-        ]
-      );
-      return {
-        headline: 'Proposed Finance Entry',
-        text: `Ready to record ${formatMoney(amount, state.currency)} expense ("${cleanTitle}"). Review or edit before saving:`,
-        proposal: prop,
-      };
-    }
+    // (Incomplete & Complete Expense/Income logs handled above in 0E)
 
     // 1. "What should I consider first?" Cross-Zone Prioritization
     if (
@@ -1300,14 +2869,33 @@ export function AiCopilotModal({
       q.startsWith('remind')
     ) {
       const targetDate = q.includes('tomorrow') ? tomorrow : today;
+      const recurrenceRule: 'Daily' | 'Weekdays' | 'Weekly' | 'Monthly' | undefined =
+        /\b(every\s+day|daily)\b/i.test(q)
+          ? 'Daily'
+          : /\b(every\s+weekday|weekdays)\b/i.test(q)
+            ? 'Weekdays'
+            : /\b(every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)|weekly)\b/i.test(
+                  q
+                )
+              ? 'Weekly'
+              : /\b(every\s+month|monthly)\b/i.test(q)
+                ? 'Monthly'
+                : undefined;
+
       const rawClean = raw
         .replace(
           /^(\/schedule\s+|(please\s+)?(remind me to|remind|schedule|reschedule|book|block)(\s+a\s+task|\s+an\s+event)?(\s+to|\s+for|\s+a)?\s*)/i,
           ''
         )
+        .replace(
+          /\b(every\s+(day|weekday|weekdays|monday|tuesday|wednesday|thursday|friday|saturday|sunday|month)|daily|weekly|monthly)\b/gi,
+          ''
+        )
         .replace(/\b(at\s+)?\d{1,2}(:\d{2})?\s*(am|pm)\b/gi, '')
         .replace(/\b(today|tomorrow)\b/gi, '')
-        .replace(/\bfor\s+\d{1,3}\s*(?:min|mins|minute|minutes|m)\b/gi, '')
+        .replace(/\bfor\s+\d{1,3}\s*(?:hour|hours|hr|hrs|min|mins|minute|minutes|m)\b/gi, '')
+        .replace(/\b\d{1,2}(?:\.\d+)?-?(?:hour|hr)\b/gi, '')
+        .replace(/\b(under|in)\s+(work|projects?|personal)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim();
       const clean = rawClean
@@ -1325,16 +2913,105 @@ export function AiCopilotModal({
 
       const classified = classifyCaptureCrossZone(clean, state);
       const targetZone: Zone =
-        /\b(work|office|client|team|standup|sync)\b/i.test(q)
+        /\b(work|office|client|team|standup|sync|payment gateway)\b/i.test(q)
           ? 'Work'
           : /\b(startup|project|readymadefiles|expertcivil|livfloor|mvp)\b/i.test(q)
             ? 'Projects'
             : strictZone ?? classified?.zone ?? 'Personal';
-      const dur = extractedDuration ?? classified?.durationMinutes ?? 30;
+      const hrDurMatch = raw.match(/\b(\d{1,2})-?\s*(?:hour|hours|hr|hrs)\b/i);
+      const dur =
+        extractedDuration ??
+        (hrDurMatch ? Math.min(480, Number(hrDurMatch[1]) * 60) : undefined) ??
+        classified?.durationMinutes ??
+        30;
       const endTime = minutesToHHMM((parseTimeToMinutes(parsedTime) ?? 1080) + dur);
 
+      const conflictChk = checkScheduleConflictsAndBuffers(
+        targetDate,
+        parsedTime,
+        dur,
+        state.calendarReminders,
+        10
+      );
+      if (conflictChk.hasConflict && !recurrenceRule) {
+        const conflictEvent = conflictChk.conflicts[0];
+        const candidateSlots: Array<{ date: string; time: string; label: string }> = [];
+        for (const hr of [9, 10, 11, 13, 15, 17, 19]) {
+          const tStr = `${String(hr).padStart(2, '0')}:00`;
+          const c = checkScheduleConflictsAndBuffers(
+            targetDate,
+            tStr,
+            dur,
+            state.calendarReminders,
+            10
+          );
+          if (!c.hasConflict) {
+            candidateSlots.push({
+              date: targetDate,
+              time: tStr,
+              label: `${targetDate === tomorrow ? 'Tomorrow' : 'Today'} ${formatTime12h(tStr)}`,
+            });
+          }
+          if (candidateSlots.length >= 2) break;
+        }
+        const dayAfter = new Date(targetDate);
+        dayAfter.setDate(dayAfter.getDate() + 1);
+        const nextDayIso = dayAfter.toISOString().slice(0, 10);
+        const nextMorningChk = checkScheduleConflictsAndBuffers(
+          nextDayIso,
+          '10:00',
+          dur,
+          state.calendarReminders,
+          10
+        );
+        if (!nextMorningChk.hasConflict) {
+          candidateSlots.push({
+            date: nextDayIso,
+            time: '10:00',
+            label: `${nextDayIso} 10:00 AM`,
+          });
+        }
+
+        return {
+          headline: 'Time Conflict Detected',
+          text: `${formatTime12h(parsedTime)} overlaps with "${conflictEvent.event.title}" (${conflictEvent.zone}). Pick an open slot below to book "${clean}":`,
+          clarification: {
+            type: 'clarification_prompt',
+            draft_summary: `${clean} · ${dur}m`,
+            draft_data: {
+              log_type: 'event_create',
+              title: clean,
+              date: targetDate,
+              time: parsedTime,
+              durationMinutes: dur,
+              zone: targetZone,
+            },
+            missing_fields: [
+              {
+                key: 'timeSlot',
+                label: 'Available open slots',
+                control: 'chips',
+                required: true,
+                options: candidateSlots.map((s) => ({
+                  value: `${s.date}|${s.time}`,
+                  label: s.label,
+                })),
+              },
+              {
+                key: 'workspace',
+                label: 'Workspace',
+                control: 'chips',
+                required: true,
+                default: targetZone,
+                options: ['Personal', 'Work', 'Projects'],
+              },
+            ],
+          },
+        };
+      }
+
       const prop = buildProposalFromActions(
-        `Schedule: ${clean}`,
+        recurrenceRule ? `Recurring (${recurrenceRule}): ${clean}` : `Schedule: ${clean}`,
         [
           {
             type: 'CREATE_EVENT',
@@ -1348,8 +3025,10 @@ export function AiCopilotModal({
             projectTag: classified?.projectTag,
             category: zoneToDefaultReminderCategory(targetZone),
             durationMinutes: dur,
+            recurrenceRule,
+            recurrenceLabel: recurrenceRule ? `Repeats ${recurrenceRule}` : undefined,
             diffFrom: 'Unscheduled',
-            diffTo: `${targetDate === tomorrow ? 'Tomorrow' : targetDate} · ${formatTimeRange12h(parsedTime, endTime)} (${dur}m)`,
+            diffTo: `${recurrenceRule ? `${recurrenceRule} · ` : ''}${targetDate === tomorrow ? 'Tomorrow' : targetDate} · ${formatTimeRange12h(parsedTime, endTime)} (${dur}m)`,
           },
         ],
         'calendar',
@@ -1363,8 +3042,10 @@ export function AiCopilotModal({
         ]
       );
       return {
-        headline: 'Calendar Proposal Ready',
-        text: `Extracted "${clean}" in ${targetZone} for ${targetDate === tomorrow ? 'tomorrow' : targetDate} at ${formatTime12h(parsedTime)} (${dur}m). Review the diff before applying:`,
+        headline: recurrenceRule
+          ? `Recurring Rule Ready (${recurrenceRule})`
+          : 'Calendar Proposal Ready',
+        text: `Extracted "${clean}" in ${targetZone} for ${targetDate === tomorrow ? 'tomorrow' : targetDate} at ${formatTime12h(parsedTime)} (${dur}m${recurrenceRule ? `, repeating ${recurrenceRule}` : ''}). Review the diff before applying:`,
         proposal: prop,
       };
     }
@@ -1787,6 +3468,7 @@ export function AiCopilotModal({
           priority: t.priority,
           durationMinutes: t.durationMinutes,
           dueDate: t.dueDate,
+          isOverdue: Boolean(t.dueDate && t.dueDate < sysCtx.todayIso),
         })),
         finances: {
           currency: state.currency,
@@ -1831,38 +3513,30 @@ export function AiCopilotModal({
       const systemInstructionText = `You are VeeOS Co-Pilot, an intelligent, context-aware assistant inside the user's Life & Work OS.
 
 CORE BEHAVIOR:
-1. USE CONVERSATION HISTORY: Always read previous messages in the conversation to understand follow-ups (e.g., "how much time will it take", "reschedule it", "add that").
-2. ANSWER QUESTIONS WITHOUT CREATING TASKS: If the user asks a question, seeks an estimate, or asks for advice/research, answer directly in "headline" and "reply" with "proposed_actions": []. NEVER suggest creating a task or calendar event for a pure question.
-3. EXTRACT EXACT DETAILS FOR ACTIONS: Only populate "proposed_actions" when the user explicitly asks to create, schedule, update, move, or delete a task, calendar event, expense, or space item. Always use the EXACT title, person, date, and duration stated by the user—never reuse old names or placeholder titles.
-4. HIGHLIGHT CARDS: Include "highlights" when listing concrete tasks, events, metrics, or recommendations. EVERY highlight object MUST use these exact 4 fields (never leave them blank or rename keys):
-   { "label": "Work | Projects | Personal | Finances", "title": "Exact item name", "meta": "Duration, timing, or metric (e.g. '45m • Due Today')", "tone": "blue | emerald | amber | violet" }
-5. OUTPUT STRICT JSON ONLY (no markdown code fences, no model names):
+1. STRICT SCOPED CONTEXT WHEN zoneScope !== "All":
+   - Active workspace filter is "${zoneScope}".
+   - When "${zoneScope}" is "Work", "Projects", or "Personal", answer "What's left today?" / "my tasks" using ONLY tasks in "${zoneScope}" (including tasks with dueDate <= todayIso OR isOverdue === true in "${zoneScope}").
+   - NEVER mention, summarize, or hint at task titles from other inactive zones inside "reply" or "highlights" unless the user explicitly asks for "All Zones" / "full day" / "cross-zone".
+2. INLINE SMART CLARIFICATION (NEVER GUESS SILENTLY):
+   - When an expense/income log lacks a category/workspace (e.g. "Add a log of 1200 expenses"), return "clarification_prompt":
+     { "type": "clarification_prompt", "draft_summary": "Expense · ₹1,200", "draft_data": { "log_type": "expense", "amount": 1200, "date": "${sysCtx.todayIso}" }, "missing_fields": [{ "key": "category", "label": "Category", "control": "dropdown", "required": true, "options": ["Food & Dining", "Fuel & Commute", "Home & Groceries", "Home & Utilities", "Health", "Shopping", "Other"] }, { "key": "workspace", "label": "Workspace", "control": "chips", "required": true, "default": "${zoneScope === 'All' ? 'Personal' : zoneScope}", "options": ["Personal", "Work", "Projects"] }] }
+   - Category MUST ALWAYS use "control": "dropdown". Workspace MUST use "control": "chips".
+3. PLAIN LANGUAGE, ZERO JARGON: Use human labels ("High focus", "Medium", "Quick win", "Low energy", "Due today", "Needs info") — never technical or corporate jargon.
+4. USE CONVERSATION HISTORY: Always read previous messages to resolve follow-ups.
+5. ANSWER PURE QUESTIONS WITHOUT CREATING TASKS: Keep "proposed_actions": [] on pure questions.
+6. STRUCTURED PAYLOAD SCHEMAS (Include the exact matching optional top-level key when triggered):
+   - Goal breakdown ("Break down ... into tasks"): include "breakdown_tasks": [{ "id": "bd_1", "title": "...", "durationMinutes": 30, "energyLabel": "High focus | Medium | Low energy", "zone": "Projects | Work | Personal", "selected": true }]
+   - Overdue cleanup ("Clean up my overdue tasks"): include "triage_items": [{ "id": "<real_task_id>", "title": "...", "zone": "...", "dueDate": "...", "decision": "do_today | reschedule | drop" }]
+   - Trade-off / strategic choice ("Should I spend this weekend..." / "or resting"): YOU MUST return "decision_card": { "recommendation": "Direct recommendation sentence", "factors": ["Data point 1", "Data point 2"], "tradeOffs": { "gain": "What you gain", "slip": "What slips" }, "options": [{ "id": "opt_1", "label": "Primary button label", "summary": "...", "actions": [...] }, { "id": "opt_2", "label": "Alternative button label", "summary": "...", "actions": [...] }] } (and keep "highlights": [] so the Decision Card is the primary focus).
+   - Concrete mutations: include "proposed_actions" using CREATE_EVENT, UPDATE_EVENT, DELETE_EVENT, CREATE_TASK, LOG_TIME, LOG_HABIT, COMPLETE_TASK, BULK_UPDATE_TASKS, SAFE_DELETE_TASKS, ADD_SPACE_ITEMS, LOG_EXPENSE.
+7. HIGHLIGHT CARDS: EVERY highlight object MUST use these exact 4 fields:
+   { "label": "Work | Projects | Personal | Finances", "title": "Exact item name", "meta": "Duration, timing, or metric", "tone": "blue | emerald | amber | violet" }
+8. OUTPUT STRICT JSON ONLY (no markdown code fences, no model names):
 {
   "headline": "Direct, specific answer or action summary",
   "reply": "Clear, helpful response using conversation context and workspace data",
-  "highlights": [
-    {
-      "label": "Work | Projects | Personal | Finances",
-      "title": "Exact item or metric title",
-      "meta": "Key details, duration, or metric",
-      "tone": "blue | emerald | amber | violet"
-    }
-  ],
-  "proposed_actions": [
-    {
-      "id": "act_1",
-      "zone": "Work | Projects | Personal | Finances",
-      "actionType": "CREATE_EVENT | UPDATE_EVENT | DELETE_EVENT | CREATE_TASK | ADD_SPACE_ITEMS | LOG_EXPENSE",
-      "title": "Exact extracted title from user prompt",
-      "date": "YYYY-MM-DD",
-      "startTime": "HH:MM",
-      "durationMinutes": 30,
-      "targetSpace": "Wishlist & Movies | Trips & Travel (for ADD_SPACE_ITEMS)",
-      "items": ["item 1"],
-      "diffFrom": "Current state (e.g., Unscheduled)",
-      "diffTo": "Exact proposed state (e.g., Tomorrow • 16:00 (30m))"
-    }
-  ]
+  "highlights": [],
+  "proposed_actions": []
 }
 
 Live VeeOS Workspace State JSON:
@@ -1965,6 +3639,10 @@ ${JSON.stringify(workspaceSnapshot)}`;
 
       try {
         let res = await callCloud(preferredModel, needsWebGrounding);
+        if (res.status === 429 || res.status === 503) {
+          await new Promise((r) => setTimeout(r, 950));
+          res = await callCloud(preferredModel, needsWebGrounding);
+        }
         if (!res.ok && needsWebGrounding) {
           res = await callCloud(preferredModel, false);
         }
@@ -2016,6 +3694,16 @@ ${JSON.stringify(workspaceSnapshot)}`;
               text: parsed.reply,
               highlights: parsed.highlights,
               proposalId,
+              clarification: parsed.clarification_prompt,
+              breakdown:
+                parsed.breakdown_tasks && parsed.breakdown_tasks.length > 0
+                  ? { items: parsed.breakdown_tasks }
+                  : undefined,
+              triage:
+                parsed.triage_items && parsed.triage_items.length > 0
+                  ? { items: parsed.triage_items }
+                  : undefined,
+              decision: parsed.decision_card,
             },
           ]);
           setLoading(false);
@@ -2077,6 +3765,10 @@ ${JSON.stringify(workspaceSnapshot)}`;
         text: fb.text,
         highlights: fb.highlights,
         proposalId,
+        clarification: fb.clarification,
+        breakdown: fb.breakdown,
+        triage: fb.triage,
+        decision: fb.decision,
       },
     ]);
   };
@@ -2269,36 +3961,34 @@ ${JSON.stringify(workspaceSnapshot)}`;
           </div>
         </div>
 
-        {/* Inline Cloud Intelligence Key Setup if missing */}
-        {!state.geminiApiKey && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!keyDraft.trim()) return;
-              setGeminiApiKey(keyDraft.trim());
-              setKeyDraft('');
-            }}
-            className="flex items-center gap-2 border-b border-[#FDE68A] bg-[#FFFBEB] px-4 py-2"
-          >
-            <input
-              type="password"
-              value={keyDraft}
-              onChange={(e) => setKeyDraft(e.target.value)}
-              placeholder="Optional: Paste personal AI key (AIza...) to connect cloud"
-              className="min-w-0 flex-1 rounded-lg border border-[#FDE68A] bg-white px-2.5 py-1 text-[11.5px] text-[#0F172A] focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={!keyDraft.trim()}
-              className="shrink-0 rounded-lg bg-[#D97706] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#B45309] disabled:opacity-40"
-            >
-              Connect
-            </button>
-          </form>
-        )}
-
         {/* Chat Stream */}
         <div className="flex-1 space-y-3.5 overflow-y-auto bg-[#F8FAFC] p-4">
+          {!state.geminiApiKey && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!keyDraft.trim()) return;
+                setGeminiApiKey(keyDraft.trim());
+                setKeyDraft('');
+              }}
+              className="flex items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+            >
+              <input
+                type="password"
+                value={keyDraft}
+                onChange={(e) => setKeyDraft(e.target.value)}
+                placeholder="Paste AI key (AIza...) for cloud research (or set in Settings)"
+                className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!keyDraft.trim()}
+                className="shrink-0 rounded-lg bg-[#4F46E5] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#4338CA] disabled:opacity-40"
+              >
+                Connect
+              </button>
+            </form>
+          )}
           <AnimatePresence initial={false}>
             {messages.map((m) => {
               const linkedProposal = m.proposalId
@@ -2327,6 +4017,10 @@ ${JSON.stringify(workspaceSnapshot)}`;
                       retryPrompt={m.retryPrompt}
                       highlights={m.highlights}
                       proposal={linkedProposal}
+                      clarification={m.clarification}
+                      breakdown={m.breakdown}
+                      triage={m.triage}
+                      decision={m.decision}
                       expandedWidth={expandedWidth}
                       spaces={state.spaces}
                       spaceEntries={state.spaceEntries}
@@ -2338,6 +4032,12 @@ ${JSON.stringify(workspaceSnapshot)}`;
                       onApplyProposal={handleApplyProposal}
                       onDismissProposal={handleDismissProposal}
                       onUndoProposal={handleUndoProposal}
+                      onResolveClarification={handleResolveClarification}
+                      onEditClarification={handleEditClarification}
+                      onApplyBreakdown={handleApplyBreakdown}
+                      onApplyTriage={handleApplyTriage}
+                      onApplyDecisionOption={handleApplyDecisionOption}
+                      onUndoInteractive={handleUndoInteractive}
                       onRetry={(txt) =>
                         sendPrompt(txt, { skipAppendUser: true })
                       }

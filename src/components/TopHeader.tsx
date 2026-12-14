@@ -1,5 +1,4 @@
 import { motion } from 'framer-motion';
-import { useAuth } from '../context/AuthContext';
 import { useCadence } from '../context/CadenceContext';
 import { getTodayIndianHoliday } from '../data/indianHolidays';
 import type { AppMode, ViewId, Zone } from '../types/cadence';
@@ -14,7 +13,6 @@ interface TopHeaderProps {
   onOpenSearch: () => void;
   onOpenAi: () => void;
   onOpenQuickAdd: () => void;
-  onOpenCloudSync?: () => void;
   sidebarMode?: SidebarDisplayMode;
   onChangeSidebarMode?: (mode: SidebarDisplayMode) => void;
 }
@@ -127,12 +125,10 @@ export function TopHeader({
   onOpenSearch,
   onOpenAi,
   onOpenQuickAdd,
-  onOpenCloudSync,
   sidebarMode = 'expanded',
   onChangeSidebarMode,
 }: TopHeaderProps) {
-  const { user } = useAuth();
-  const { state, cloudSyncStatus, setActiveZone, setPartnerMode } = useCadence();
+  const { state, setActiveZone, setPartnerMode } = useCadence();
 
   const handleZoneChange = (zone: Zone) => {
     setActiveZone(zone);
@@ -232,24 +228,18 @@ export function TopHeader({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={handlePartnerToggle}
-          aria-pressed={state.partnerMode}
-          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors ${
-            state.partnerMode
-              ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
-              : 'border-[#E5E7E0] bg-white text-[#6C6E68] hover:bg-[#FAFBF8] hover:text-[#18191B]'
-          }`}
-        >
-          <span
-            className="h-1.5 w-1.5 shrink-0 rounded-full"
-            style={{
-              backgroundColor: state.partnerMode ? '#D97706' : '#9CA3AF',
-            }}
-          />
-          <span>Shared View</span>
-        </button>
+        {state.partnerMode && (
+          <button
+            type="button"
+            onClick={handlePartnerToggle}
+            aria-pressed={state.partnerMode}
+            title="Click to exit Shared View"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1.5 text-[12px] font-medium text-[#92400E] transition-colors hover:bg-[#FEF3C7]"
+          >
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#D97706]" />
+            <span>Shared View</span>
+          </button>
+        )}
       </div>
 
       {/* Center: Indian Holiday ONLY if enabled & today is a holiday */}
@@ -261,39 +251,8 @@ export function TopHeader({
         </div>
       )}
 
-      {/* Right: Cloud Sync + Search (⌘K) + Ask AI + Unified Capture */}
+      {/* Right: Search (⌘K) + Ask AI + Unified Capture */}
       <div className="flex shrink-0 items-center gap-1.5">
-        {onOpenCloudSync && (
-          <button
-            type="button"
-            onClick={onOpenCloudSync}
-            title={user ? `Cloud sync: ${cloudSyncStatus}` : 'Sign in to sync with Supabase'}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#374151] transition-colors hover:bg-[#F9FAFB]"
-          >
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{
-                backgroundColor: !user
-                  ? '#9CA3AF'
-                  : cloudSyncStatus === 'synced'
-                    ? '#10B981'
-                    : cloudSyncStatus === 'error'
-                      ? '#EF4444'
-                      : '#F59E0B',
-              }}
-            />
-            <span className="hidden xl:inline">
-              {user
-                ? cloudSyncStatus === 'syncing'
-                  ? 'Syncing'
-                  : cloudSyncStatus === 'error'
-                    ? 'Sync Error'
-                    : 'Synced'
-                : 'Cloud Sync'}
-            </span>
-          </button>
-        )}
-
         <button
           type="button"
           onClick={onOpenSearch}

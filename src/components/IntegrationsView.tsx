@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { useCadence } from '../context/CadenceContext';
 import type { AssetClass, CalendarReminder } from '../types/cadence';
 import {
@@ -32,9 +33,15 @@ function buildGoogleCalendarUrl(r: CalendarReminder): string {
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
-export function IntegrationsView() {
+export function IntegrationsView({
+  onOpenCloudSync,
+}: {
+  onOpenCloudSync?: () => void;
+}) {
+  const { user } = useAuth();
   const {
     state,
+    cloudSyncStatus,
     googleAccessToken,
     fetchGoogleCalendarNow,
     pushReminderToGoogle,
@@ -223,14 +230,43 @@ export function IntegrationsView() {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {onOpenCloudSync && (
+            <button
+              type="button"
+              onClick={onOpenCloudSync}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[12.5px] font-medium transition-colors ${
+                user && cloudSyncStatus === 'synced'
+                  ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
+                  : 'border-[#E5E7E0] bg-white text-[#18191B] hover:bg-[#F3F4EE]'
+              }`}
+            >
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{
+                  backgroundColor: !user
+                    ? '#9CA3AF'
+                    : cloudSyncStatus === 'synced'
+                      ? '#10B981'
+                      : cloudSyncStatus === 'error'
+                        ? '#EF4444'
+                        : '#F59E0B',
+                }}
+              />
+              <span>
+                {user
+                  ? `Cloud Sync (${cloudSyncStatus === 'synced' ? 'Synced' : cloudSyncStatus})`
+                  : 'Connect Cloud Sync'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setGcalModal(true)}
             className="rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-[12.5px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
           >
             {googleAccessToken
-              ? 'Google Calendar Connected'
-              : 'Connect Google Calendar'}
+              ? 'Google Calendar & Drive Connected'
+              : 'Connect Google Calendar & Drive'}
           </button>
           <button
             type="button"
@@ -585,7 +621,7 @@ export function IntegrationsView() {
         open={aiModal}
         onClose={() => setAiModal(false)}
         title="Set Up Gemini AI Helper"
-        subtitle='Paste your Google AI Studio key (starts with "AIza...") — saved only in your browser'
+        subtitle='Paste your AI Studio key (starts with "AIza...") — synced automatically via Cloud Sync'
         accentColor="#6D28D9"
       >
         <form

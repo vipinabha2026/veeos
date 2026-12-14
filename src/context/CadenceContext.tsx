@@ -29,6 +29,7 @@ import {
   type ResolveCachedFileResult,
 } from '../utils/googleDriveSync';
 import {
+  checkSupabaseFileBackend,
   deleteFileFromSupabaseCloud,
   downloadFileFromSupabaseCloud,
   optimizeFileRecord,
@@ -169,6 +170,17 @@ interface CadenceContextValue {
     elapsedMinutes?: number
   ) => void;
   recordFocusTime: (taskId: string, elapsedMinutes: number) => void;
+  logFocusTime: (input: {
+    title: string;
+    minutes: number;
+    zone: Zone;
+    projectId?: string;
+    projectName?: string;
+    projectTag?: string;
+    taskId?: string;
+    energyRequired?: EnergyRequired;
+    date?: string;
+  }) => string;
   lastDeleted: DeletedRecord | null;
   undoDelete: () => void;
   dismissUndo: () => void;
@@ -199,6 +211,8 @@ interface CadenceContextValue {
     projectTag?: string;
     energyRequired?: EnergyRequired;
     dueDate?: string;
+    recurrenceRule?: Task['recurrenceRule'];
+    recurrenceLabel?: string;
   }) => void;
   updateTask: (
     taskId: string,
@@ -220,6 +234,8 @@ interface CadenceContextValue {
         | 'durationMinutes'
         | 'actualMinutes'
         | 'completedOnTime'
+        | 'recurrenceRule'
+        | 'recurrenceLabel'
       >
     >
   ) => void;
@@ -522,6 +538,13 @@ interface CadenceContextValue {
     ok: boolean;
     uploaded: number;
     failed: number;
+    error?: string;
+  }>;
+  syncLocalFilesToSupabase: () => Promise<{
+    ok: boolean;
+    uploaded: number;
+    failed: number;
+    needsSchema?: boolean;
     error?: string;
   }>;
   // Chief of Staff, Watchtower, Spouse/Architect, Panchang & Travel Reels
@@ -1085,6 +1108,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const hydratedUserIdRef = useRef<string | null>(null);
   const skipNextCloudSaveRef = useRef<boolean>(false);
+  const syncFilesAfterHydrateRef = useRef<(() => Promise<unknown>) | null>(null);
   const latestStateRef = useRef<CadenceState>(state);
   latestStateRef.current = state;
   const [activeSpaceId, setActiveSpaceId] = useState<string>(
@@ -1280,6 +1304,9 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
           hydratedUserIdRef.current = user.id;
           setCloudSyncStatus('synced');
           setLastCloudSyncAt(data.updated_at ?? new Date().toISOString());
+          window.setTimeout(() => {
+            if (!cancelled) void syncFilesAfterHydrateRef.current?.();
+          }, 900);
         } else {
           // First time signing in: upload complete local state (including API keys & Drive config) to Supabase
           const { error: upsertErr } = await supabase
@@ -1297,6 +1324,9 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
           hydratedUserIdRef.current = user.id;
           setCloudSyncStatus('synced');
           setLastCloudSyncAt(new Date().toISOString());
+          window.setTimeout(() => {
+            if (!cancelled) void syncFilesAfterHydrateRef.current?.();
+          }, 900);
         }
       } catch (err) {
         if (cancelled) return;
@@ -1409,6 +1439,63 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
           : t
       ),
     }));
+  };
+
+  const logFocusTime: CadenceContextValue['logFocusTime'] = (input) => {
+    const mins = Math.max(5, Math.round(input.minutes));
+    const logId = makeId('flog');
+    const now = new Date();
+    const endedIso = input.date
+      ? `${input.date}T${String(now.getHours()).padStart(2, '0')}:${String(
+          now.getMinutes()
+        ).padStart(2, '0')}:00`
+      : now.toISOString();
+    const startedIso = new Date(
+      Date.parse(endedIso) - mins * 60000
+    ).toISOString();
+    setState((prev) => {
+      const matchedProj =
+        (input.projectId
+          ? prev.projects.find((p) => p.id === input.projectId)
+          : undefined) ||
+        (input.projectTag
+          ? prev.projects.find(
+              (p) =>
+                p.name.toLowerCase() === input.projectTag!.toLowerCase() ||
+                p.projectTag?.toLowerCase() === input.projectTag!.toLowerCase()
+            )
+          : undefined) ||
+        prev.projects.find((p) => resolveProjectZone(p) === input.zone) ||
+        prev.projects[0];
+      const sessionLog: FocusSessionLog = {
+        id: logId,
+        taskId: input.taskId || logId,
+        taskTitle: input.title.trim() || 'Focused work session',
+        projectId: matchedProj?.id || 'proj_general',
+        projectName: input.projectName || matchedProj?.name || input.zone,
+        zone: input.zone,
+        projectTag: input.projectTag ?? matchedProj?.projectTag,
+        energyRequired:
+          input.energyRequired ?? (mins >= 60 ? 'Deep Focus' : 'Quick Admin'),
+        startedAt: startedIso,
+        endedAt: endedIso,
+        estimatedMinutes: mins,
+        actualMinutes: mins,
+        onTime: true,
+      };
+      return {
+        ...prev,
+        tasks: input.taskId
+          ? prev.tasks.map((t) =>
+              t.id === input.taskId
+                ? { ...t, actualMinutes: (t.actualMinutes ?? 0) + mins }
+                : t
+            )
+          : prev.tasks,
+        focusLogs: [sessionLog, ...prev.focusLogs].slice(0, 200),
+      };
+    });
+    return logId;
   };
 
   const stopSprint = (elapsedMinutes?: number) => {
@@ -1745,6 +1832,8 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     projectTag,
     energyRequired,
     dueDate,
+    recurrenceRule,
+    recurrenceLabel,
   }) => {
     const trimmed = title.trim();
     if (!trimmed) return;
@@ -1772,6 +1861,8 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
             durationMinutes: dur,
             durationMins: dur,
             dueDate,
+            recurrenceRule,
+            recurrenceLabel,
             snoozeCount: 0,
             status: 'Todo',
             assignee: assignee?.trim() || 'Me',
@@ -4333,6 +4424,139 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
       };
     };
 
+  const syncLocalFilesToSupabase: CadenceContextValue['syncLocalFilesToSupabase'] =
+    async () => {
+      if (!supabase || !user?.id) {
+        return {
+          ok: false,
+          uploaded: 0,
+          failed: 0,
+          error: 'Sign in to Supabase Cloud Sync first.',
+        };
+      }
+
+      const backend = await checkSupabaseFileBackend();
+      const snapshot = latestStateRef.current;
+      let uploadedCount = 0;
+      let failedCount = 0;
+
+      for (const doc of snapshot.vaultDocs) {
+        if (!doc.fileStorageId && !doc.fileDataUrl) continue;
+        const cached = doc.fileStorageId
+          ? await getVaultFile(doc.fileStorageId).catch(() => undefined)
+          : undefined;
+        const dataUrl = doc.fileDataUrl ?? cached?.dataUrl;
+        if (!dataUrl || !doc.fileName) continue;
+        const record: StoredVaultFile = await optimizeFileRecord({
+          id: doc.fileStorageId ?? doc.id,
+          fileName: doc.fileName,
+          fileType: doc.fileType || 'application/octet-stream',
+          dataUrl,
+          sizeBytes: doc.fileSizeBytes ?? dataUrl.length,
+          savedAt: new Date().toISOString(),
+        });
+        const res = await uploadFileToSupabaseCloud(user.id, record);
+        if (res.cloudSynced || res.inlineDataUrl) {
+          uploadedCount += 1;
+          if (res.inlineDataUrl && !doc.fileDataUrl) {
+            updateVaultDoc(doc.id, { fileDataUrl: res.inlineDataUrl });
+          }
+        } else {
+          failedCount += 1;
+        }
+      }
+
+      for (const note of snapshot.notes) {
+        for (const clip of note.audioClips ?? []) {
+          if (clip.cloudSynced) continue;
+          const cached = await getVaultFile(clip.id).catch(() => undefined);
+          const dataUrl = clip.inlineDataUrl ?? cached?.dataUrl;
+          if (!dataUrl) continue;
+          const res = await uploadFileToSupabaseCloud(user.id, {
+            id: clip.id,
+            fileName: cached?.fileName || `${clip.label}.webm`,
+            fileType: clip.mimeType || 'audio/webm',
+            dataUrl,
+            sizeBytes: cached?.sizeBytes ?? dataUrl.length,
+            savedAt: new Date().toISOString(),
+          });
+          if (res.cloudSynced || res.inlineDataUrl) {
+            uploadedCount += 1;
+            setState((prev) => ({
+              ...prev,
+              notes: prev.notes.map((n) =>
+                n.id === note.id
+                  ? {
+                      ...n,
+                      audioClips: (n.audioClips ?? []).map((c) =>
+                        c.id === clip.id
+                          ? {
+                              ...c,
+                              cloudSynced: true,
+                              inlineDataUrl: res.inlineDataUrl ?? c.inlineDataUrl,
+                            }
+                          : c
+                      ),
+                    }
+                  : n
+              ),
+            }));
+          } else {
+            failedCount += 1;
+          }
+        }
+
+        for (const att of note.attachments ?? []) {
+          if (att.cloudSynced) continue;
+          const cached = await getVaultFile(att.id).catch(() => undefined);
+          const dataUrl = att.inlineDataUrl ?? cached?.dataUrl;
+          if (!dataUrl) continue;
+          const optimized = await optimizeFileRecord({
+            id: att.id,
+            fileName: att.fileName,
+            fileType: att.mimeType || 'application/octet-stream',
+            dataUrl,
+            sizeBytes: att.sizeBytes ?? dataUrl.length,
+            savedAt: new Date().toISOString(),
+          });
+          const res = await uploadFileToSupabaseCloud(user.id, optimized);
+          if (res.cloudSynced || res.inlineDataUrl) {
+            uploadedCount += 1;
+            setState((prev) => ({
+              ...prev,
+              notes: prev.notes.map((n) =>
+                n.id === note.id
+                  ? {
+                      ...n,
+                      attachments: (n.attachments ?? []).map((a) =>
+                        a.id === att.id
+                          ? {
+                              ...a,
+                              cloudSynced: true,
+                              inlineDataUrl: res.inlineDataUrl ?? a.inlineDataUrl,
+                            }
+                          : a
+                      ),
+                    }
+                  : n
+              ),
+            }));
+          } else {
+            failedCount += 1;
+          }
+        }
+      }
+
+      return {
+        ok: failedCount === 0,
+        uploaded: uploadedCount,
+        failed: failedCount,
+        needsSchema: !backend.storageReady && !backend.tableReady,
+      };
+    };
+
+  syncFilesAfterHydrateRef.current = syncLocalFilesToSupabase;
+
   const resolveBinaryDecision = (id: string, choice: 'A' | 'B') => {
     setState((prev) => ({
       ...prev,
@@ -5146,6 +5370,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         stopSprint,
         completeSprintAndNext,
         recordFocusTime,
+        logFocusTime,
         lastDeleted,
         undoDelete,
         dismissUndo,
@@ -5278,6 +5503,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         saveAndSyncFile,
         loadCachedOrDriveFile,
         syncLocalFilesToDrive,
+        syncLocalFilesToSupabase,
         resolveBinaryDecision,
         resolveWebhookAlert,
         approveFreelancerTask,

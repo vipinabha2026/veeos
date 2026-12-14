@@ -556,32 +556,41 @@ export function CommandComposer({
       </form>
 
       {/* Footer Pace Switcher & Hints (Zero external model branding) */}
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[#64748B]">
-        <div className="inline-flex items-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
-          {(
-            [
-              { id: 'gemini-3.5-flash-lite', label: 'Fast Actions' },
-              { id: 'gemini-3.5-pro', label: 'Deep Planning' },
-            ] as const
-          ).map((m) => {
-            const active = modelId === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => onChangeModelId(m.id)}
-                className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
-                  active
-                    ? 'bg-white font-semibold text-[#4F46E5] shadow-2xs'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                {m.label}
-              </button>
-            );
-          })}
-        </div>
-        <span>Enter to run · Shift+Enter newline</span>
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
+        <span>Enter to send · / commands · @ attach</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={modelId === 'gemini-3.5-pro'}
+          onClick={() =>
+            onChangeModelId(
+              modelId === 'gemini-3.5-pro'
+                ? 'gemini-3.5-flash-lite'
+                : 'gemini-3.5-pro'
+            )
+          }
+          title={
+            modelId === 'gemini-3.5-pro'
+              ? 'Deep Planning active — switch to Fast Actions'
+              : 'Fast Actions active — switch to Deep Planning'
+          }
+          className="inline-flex items-center gap-2 text-[11px] font-medium text-[#475569] hover:text-[#0F172A]"
+        >
+          <span>
+            {modelId === 'gemini-3.5-pro' ? 'Deep Planning' : 'Fast Actions'}
+          </span>
+          <span
+            className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+              modelId === 'gemini-3.5-pro' ? 'bg-[#4F46E5]' : 'bg-[#CBD5E1]'
+            }`}
+          >
+            <span
+              className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${
+                modelId === 'gemini-3.5-pro' ? 'translate-x-3.5' : 'translate-x-0.5'
+              }`}
+            />
+          </span>
+        </button>
       </div>
     </div>
   );

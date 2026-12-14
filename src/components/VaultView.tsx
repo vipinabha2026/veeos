@@ -10,7 +10,6 @@ import {
   encryptJsonWithPin,
   hashVaultPin,
 } from '../utils/cryptoVault';
-import { getDriveFolderUrl } from '../utils/googleDriveSync';
 import { BrandLogo } from './BrandLogo';
 import { ShieldIcon, TrashIcon } from './Icons';
 import { Modal } from './Modal';
@@ -25,7 +24,6 @@ function formatBytes(bytes?: number): string {
 export function VaultView() {
   const {
     state,
-    googleAccessToken,
     connectGoogleCalendarOAuth,
     setVaultPin,
     setEncryptedVaultData,
@@ -33,7 +31,6 @@ export function VaultView() {
     deleteVaultDoc,
     saveAndSyncFile,
     loadCachedOrDriveFile,
-    syncLocalFilesToDrive,
     addDropdownOption,
   } = useCadence();
 
@@ -95,7 +92,6 @@ export function VaultView() {
   const [previewNeedsDriveAuth, setPreviewNeedsDriveAuth] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [savingDoc, setSavingDoc] = useState(false);
-  const [driveSyncingAll, setDriveSyncingAll] = useState(false);
 
   const flashCopy = (label: string) => {
     setCopiedMsg(label);
@@ -363,32 +359,6 @@ export function VaultView() {
       window.setTimeout(() => {
         void openDocPreview(previewDoc);
       }, 150);
-    }
-  };
-
-  const handleSyncAllDocsToDrive = async () => {
-    if (driveSyncingAll) return;
-    if (!googleAccessToken) {
-      const authRes = await connectGoogleCalendarOAuth();
-      if (!authRes.ok) {
-        flashCopy(authRes.error ?? 'Set Google OAuth Client ID in Connected Apps first');
-        return;
-      }
-      flashCopy('Google connected — click Sync to Drive again');
-      return;
-    }
-    setDriveSyncingAll(true);
-    try {
-      const res = await syncLocalFilesToDrive();
-      if (res.uploaded > 0) {
-        flashCopy(`Uploaded ${res.uploaded} file(s) to Google Drive`);
-      } else if (res.failed > 0) {
-        flashCopy(`Drive sync had ${res.failed} error(s)`);
-      } else {
-        flashCopy('All local files are already synced to Google Drive');
-      }
-    } finally {
-      setDriveSyncingAll(false);
     }
   };
 
@@ -887,40 +857,6 @@ export function VaultView() {
                   {cat}
                 </button>
               ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={driveSyncingAll}
-                onClick={() => void handleSyncAllDocsToDrive()}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
-                  googleAccessToken
-                    ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
-                    : 'border-[#E5E7EB] bg-white text-[#374151] hover:bg-[#F9FAFB]'
-                } disabled:opacity-50`}
-              >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: googleAccessToken ? '#10B981' : '#9CA3AF' }}
-                />
-                <span>
-                  {driveSyncingAll
-                    ? 'Syncing to Drive...'
-                    : googleAccessToken
-                      ? 'Drive Active · Sync Local Files'
-                      : 'Connect Google Drive'}
-                </span>
-              </button>
-              {state.googleCalendarConfig?.driveFolderId && (
-                <a
-                  href={getDriveFolderUrl(state.googleCalendarConfig.driveFolderId)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1 text-[11px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
-                >
-                  Open Drive Folder ↗
-                </a>
-              )}
             </div>
           </div>
 
@@ -1515,7 +1451,7 @@ export function VaultView() {
               <input
                 ref={docFileRef}
                 type="file"
-                accept="image/*,application/pdf,.txt,.csv"
+                accept="*/*"
                 onChange={handleDocFileChange}
                 className="hidden"
               />

@@ -311,7 +311,6 @@ export function CalendarView() {
   const {
     state,
     googleAccessToken,
-    fetchGoogleCalendarNow,
     pushReminderToGoogle,
     addCalendarReminder,
     updateCalendarReminder,
@@ -1690,45 +1689,6 @@ export function CalendarView() {
                   <ChevronRightIcon className="h-3.5 w-3.5" />
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={() => setGcalModalOpen(true)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-medium transition-colors ${
-                  googleAccessToken
-                    ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
-                    : 'border-[#E5E7E0] bg-white text-[#18191B] hover:bg-[#F3F4EE]'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    googleAccessToken ? 'bg-[#10B981]' : 'bg-[#4F46E5]'
-                  }`}
-                />
-                <span>
-                  {googleAccessToken ? 'Google Connected' : 'Google Sync'}
-                </span>
-              </button>
-
-              {googleAccessToken && (
-                <button
-                  type="button"
-                  disabled={isSyncingGcal}
-                  onClick={async () => {
-                    setIsSyncingGcal(true);
-                    const res = await fetchGoogleCalendarNow();
-                    setIsSyncingGcal(false);
-                    flash(
-                      res.ok
-                        ? `Fetched Google: ${res.imported} new, ${res.updated} updated`
-                        : res.error || 'Could not fetch Google events'
-                    );
-                  }}
-                  className="rounded-full border border-[#E5E7E0] bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-[#18191B] hover:bg-[#F3F4EE] disabled:opacity-50"
-                >
-                  {isSyncingGcal ? 'Fetching...' : 'Fetch'}
-                </button>
-              )}
 
               <button
                 type="button"

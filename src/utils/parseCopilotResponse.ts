@@ -1,5 +1,11 @@
 import type { CustomSpace, SpaceEntry, ViewId } from '../types/cadence';
-import type { CopilotAction } from '../types/copilot';
+import type {
+  BreakdownTaskDraft,
+  ClarificationPromptPayload,
+  CopilotAction,
+  OverdueTriageItem,
+  StrategicDecisionPayload,
+} from '../types/copilot';
 
 export interface CopilotHighlightItem {
   label: string;
@@ -16,6 +22,10 @@ export interface ParsedCopilotPayload {
   reply: string;
   highlights?: CopilotHighlightItem[];
   proposed_actions?: CopilotAction[];
+  clarification_prompt?: ClarificationPromptPayload;
+  breakdown_tasks?: BreakdownTaskDraft[];
+  triage_items?: OverdueTriageItem[];
+  decision_card?: StrategicDecisionPayload;
   wasSanitized: boolean;
 }
 
@@ -254,32 +264,210 @@ export function parseCopilotResponse(rawText: string): ParsedCopilotPayload {
 
   try {
     const obj = JSON.parse(jsonCandidate) as {
+      type?: unknown;
       headline?: unknown;
       reply?: unknown;
       highlights?: unknown;
       proposed_actions?: unknown;
       actions?: unknown;
+      clarification_prompt?: unknown;
+      draft_summary?: unknown;
+      draft_data?: unknown;
+      missing_fields?: unknown;
+      breakdown_tasks?: unknown;
+      triage_items?: unknown;
+      decision_card?: unknown;
     };
+
+    const clarificationRaw =
+      obj.clarification_prompt && typeof obj.clarification_prompt === 'object'
+        ? (obj.clarification_prompt as ClarificationPromptPayload)
+        : obj.type === 'clarification_prompt' &&
+            Array.isArray(obj.missing_fields)
+          ? (obj as unknown as ClarificationPromptPayload)
+          : undefined;
+
+    const clarification_prompt: ClarificationPromptPayload | undefined =
+      clarificationRaw &&
+      Array.isArray(clarificationRaw.missing_fields) &&
+      clarificationRaw.missing_fields.length > 0
+        ? (() => {
+            const rawDraft = (clarificationRaw.draft_data ?? {}) as Record<
+              string,
+              unknown
+            >;
+            const summaryStr = String(
+              clarificationRaw.draft_summary || 'Needs info'
+            );
+            const amtMatch = summaryStr.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
+            const inferredAmt =
+              typeof rawDraft.amount === 'number'
+                ? rawDraft.amount
+                : amtMatch
+                  ? Number(amtMatch[1])
+                  : undefined;
+            const inferredLogType =
+              typeof rawDraft.log_type === 'string'
+                ? (rawDraft.log_type as ClarificationPromptPayload['draft_data']['log_type'])
+                : /\b(income|salary|received)\b/i.test(summaryStr)
+                  ? 'income'
+                  : /\b(expense|spent|paid)\b/i.test(summaryStr) ||
+                      inferredAmt !== undefined
+                    ? 'expense'
+                    : undefined;
+            const normalizedFields = clarificationRaw.missing_fields.map(
+              (f, idx) => {
+                const fKey = f.key || `field_${idx}`;
+                const forcedControl =
+                  fKey === 'category' || fKey === 'projectId'
+                    ? ('dropdown' as const)
+                    : f.control === 'radio' ||
+                        f.control === 'dropdown' ||
+                        f.control === 'chips'
+                      ? f.control
+                      : ('chips' as const);
+                return {
+                  ...f,
+                  key: fKey,
+                  label: f.label || fKey,
+                  control: forcedControl,
+                  options: Array.isArray(f.options) ? f.options : [],
+                };
+              }
+            );
+            return {
+              ...clarificationRaw,
+              type: 'clarification_prompt' as const,
+              draft_summary: summaryStr,
+              draft_data: {
+                ...rawDraft,
+                log_type: inferredLogType,
+                amount: inferredAmt,
+              },
+              missing_fields: normalizedFields,
+            };
+          })()
+        : undefined;
+
     const headline =
       typeof obj.headline === 'string' && obj.headline.trim()
         ? obj.headline.trim()
-        : undefined;
+        : clarification_prompt
+          ? clarification_prompt.draft_summary
+          : undefined;
     const reply =
       typeof obj.reply === 'string' && obj.reply.trim()
         ? obj.reply.trim()
-        : headline ?? 'Done — review the updated details below.';
+        : clarification_prompt
+          ? 'Confirm the missing details below to save:'
+          : headline ?? 'Done — review the updated details below.';
     const highlights = normalizeHighlights(obj.highlights);
     const proposed_actions = Array.isArray(obj.proposed_actions)
       ? (obj.proposed_actions as CopilotAction[])
       : Array.isArray(obj.actions)
         ? (obj.actions as CopilotAction[])
         : undefined;
+    const breakdown_tasks = Array.isArray(obj.breakdown_tasks)
+      ? obj.breakdown_tasks.map((rawItem, idx) => {
+          const item = (rawItem ?? {}) as Record<string, unknown>;
+          const rawEnergy = String(
+            item.energyLabel ?? item.energy ?? 'Medium'
+          ).toLowerCase();
+          const energyLabel: BreakdownTaskDraft['energyLabel'] =
+            rawEnergy.includes('high') || rawEnergy.includes('deep')
+              ? 'High focus'
+              : rawEnergy.includes('low') ||
+                  rawEnergy.includes('quick') ||
+                  rawEnergy.includes('recov')
+                ? 'Low energy'
+                : 'Medium';
+          const rawZone = String(item.zone ?? 'Projects').toLowerCase();
+          const zone = rawZone.includes('work')
+            ? 'Work'
+            : rawZone.includes('personal')
+              ? 'Personal'
+              : 'Projects';
+          return {
+            id:
+              typeof item.id === 'string' && item.id.trim()
+                ? item.id.trim()
+                : `bd-${idx}`,
+            title: String(item.title ?? `Step ${idx + 1}`),
+            durationMinutes: Math.max(
+              5,
+              Number(item.durationMinutes ?? item.duration ?? 30) || 30
+            ),
+            energyLabel,
+            zone,
+            projectTag:
+              typeof item.projectTag === 'string' ? item.projectTag : undefined,
+            selected: item.selected !== false,
+          } as BreakdownTaskDraft;
+        })
+      : undefined;
+    const triage_items = Array.isArray(obj.triage_items)
+      ? obj.triage_items.map((rawItem, idx) => {
+          const item = (rawItem ?? {}) as Record<string, unknown>;
+          return {
+            ...(item as unknown as OverdueTriageItem),
+            id:
+              typeof item.id === 'string' && item.id.trim()
+                ? item.id.trim()
+                : `tr-${idx}`,
+          };
+        })
+      : undefined;
+    const rawDecision =
+      obj.decision_card && typeof obj.decision_card === 'object'
+        ? (obj.decision_card as Record<string, unknown>)
+        : undefined;
+    const decision_card: StrategicDecisionPayload | undefined = rawDecision
+      ? {
+          recommendation: String(
+            rawDecision.recommendation ?? headline ?? 'Recommended path'
+          ),
+          factors: Array.isArray(rawDecision.factors)
+            ? rawDecision.factors.map((f) => String(f))
+            : [],
+          tradeOffs:
+            rawDecision.tradeOffs && typeof rawDecision.tradeOffs === 'object'
+              ? {
+                  gain: String(
+                    (rawDecision.tradeOffs as Record<string, unknown>).gain ?? ''
+                  ),
+                  slip: String(
+                    (rawDecision.tradeOffs as Record<string, unknown>).slip ?? ''
+                  ),
+                }
+              : { gain: '', slip: '' },
+          options: Array.isArray(rawDecision.options)
+            ? rawDecision.options.map((rawOpt, idx) => {
+                const o = (rawOpt ?? {}) as Record<string, unknown>;
+                return {
+                  id:
+                    typeof o.id === 'string' && o.id.trim()
+                      ? o.id.trim()
+                      : `opt-${idx}`,
+                  label: String(o.label ?? `Option ${idx + 1}`),
+                  summary: String(o.summary ?? ''),
+                  actions: Array.isArray(o.actions)
+                    ? (o.actions as CopilotAction[])
+                    : [],
+                };
+              })
+            : [],
+        }
+      : undefined;
 
     return {
       headline,
       reply,
       highlights,
       proposed_actions,
+      clarification_prompt,
+      breakdown_tasks,
+      triage_items,
+      decision_card,
       wasSanitized: false,
     };
   } catch {

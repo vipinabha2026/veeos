@@ -152,7 +152,6 @@ function CadenceShell() {
           onOpenSearch={() => setSearchOpen(true)}
           onOpenAi={() => setAiOpen(true)}
           onOpenQuickAdd={() => setOmniOpen(true)}
-          onOpenCloudSync={() => setCloudSyncOpen(true)}
           sidebarMode={sidebarMode}
           onChangeSidebarMode={setSidebarMode}
         />
@@ -208,12 +207,15 @@ function CadenceShell() {
           {activeView === 'reset' && (
             <WeeklyResetView onFinish={() => setActiveView('dashboard')} />
           )}
-          {activeView === 'integrations' && <IntegrationsView />}
+          {activeView === 'integrations' && (
+            <IntegrationsView onOpenCloudSync={() => setCloudSyncOpen(true)} />
+          )}
           {activeView === 'settings' && (
             <SettingsView
               key={settingsSection ?? 'default'}
               initialSection={settingsSection}
               onOpenOnboarding={() => setOnboardingOpen(true)}
+              onOpenCloudSync={() => setCloudSyncOpen(true)}
             />
           )}
             </motion.div>

@@ -119,6 +119,8 @@ export interface Task {
   assignee?: string;
   delegationStatus?: 'Actionable' | 'Waiting On';
   deferredToSunday?: boolean;
+  recurrenceRule?: 'Daily' | 'Weekdays' | 'Weekly' | 'Monthly';
+  recurrenceLabel?: string;
   completedAt?: string;
   deletedAt?: string;
   starredForWeek?: boolean;
@@ -349,6 +351,8 @@ export interface CalendarReminder {
   googleEventId?: string;
   notifyMinutesBefore?: number;
   notifyMethod?: 'popup' | 'email' | 'both' | 'none';
+  recurrenceRule?: 'Daily' | 'Weekdays' | 'Weekly' | 'Monthly';
+  recurrenceLabel?: string;
   notes?: string;
 }
 

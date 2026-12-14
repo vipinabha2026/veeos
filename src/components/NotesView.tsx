@@ -9,7 +9,6 @@ import type {
   NoteScope,
   ViewId,
 } from '../types/cadence';
-import { getDriveFolderUrl } from '../utils/googleDriveSync';
 import { getVaultFile } from '../utils/indexedDbFiles';
 import {
   collectProjectTagsForProjects,
@@ -645,7 +644,6 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
     deleteNoteAttachment,
     saveAndSyncFile,
     loadCachedOrDriveFile,
-    syncLocalFilesToDrive,
     connectGoogleCalendarOAuth,
     googleAccessToken,
     addTask,
@@ -2765,47 +2763,6 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                             (activeNote.attachments?.length ?? 0)}
                           )
                         </span>
-                        {user && (
-                          <span className="rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-medium text-[#047857]">
-                            Cloud Sync On
-                          </span>
-                        )}
-                        {googleAccessToken ? (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const res = await syncLocalFilesToDrive();
-                              flash(
-                                res.ok
-                                  ? res.uploaded > 0
-                                    ? `Synced ${res.uploaded} file(s) to Google Drive (VeeOS Files)`
-                                    : 'All files already backed up to Google Drive'
-                                  : `Drive sync: ${res.uploaded} uploaded, ${res.failed} failed`
-                              );
-                            }}
-                            className="rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
-                          >
-                            Sync to Drive
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => void handleConnectDriveQuick()}
-                            className="rounded-full border border-[#E5E7EB] bg-white px-2 py-0.5 text-[10px] font-medium text-[#4F46E5] hover:bg-[#EEF2FF]"
-                          >
-                            Connect Google Drive
-                          </button>
-                        )}
-                        {state.googleCalendarConfig?.driveFolderId && (
-                          <a
-                            href={getDriveFolderUrl(state.googleCalendarConfig.driveFolderId)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-[10.5px] font-medium text-[#4F46E5] hover:underline"
-                          >
-                            Open Drive Folder ↗
-                          </a>
-                        )}
                       </div>
                       <div className="flex items-center gap-1.5">
                         {!voice.isRecordingAudio ? (
@@ -2835,12 +2792,12 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                           className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-white px-3 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#F9FAFB]"
                         >
                           <UploadIcon className="h-3 w-3 text-[#4F46E5]" />
-                          <span>Attach Image / PDF</span>
+                          <span>Attach File / Image</span>
                         </button>
                         <input
                           ref={imageUploadRef}
                           type="file"
-                          accept="image/*,application/pdf"
+                          accept="*/*"
                           onChange={handleAttachNoteFile}
                           className="hidden"
                         />
@@ -2892,19 +2849,12 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                       </div>
                     )}
 
-                    {/* Images & File Attachments (Visual Previews + Supabase Cloud + Google Drive) */}
+                    {/* Images & File Attachments (Visual Previews + Cloud) */}
                     {(activeNote.attachments?.length ?? 0) > 0 && (
                       <div className="mt-4 border-t border-[#EAECE5] pt-3">
-                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="mb-2 flex items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6C6E68]">
                             Images &amp; Files ({activeNote.attachments?.length ?? 0})
-                          </span>
-                          <span className="text-[10.5px] text-[#9CA3AF]">
-                            {googleAccessToken
-                              ? 'Local cache + Cloud + Google Drive (VeeOS Files)'
-                              : user
-                                ? 'Local cache + Supabase Cloud (connect Drive for folder backup)'
-                                : 'Local cache (sign in to Cloud Sync or Google Drive to sync across PCs)'}
                           </span>
                         </div>
                         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">

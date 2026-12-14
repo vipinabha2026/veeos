@@ -1,5 +1,6 @@
 import { motion } from 'framer-motion';
 import React, { useRef, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { useCadence } from '../context/CadenceContext';
 import {
   formatMoney,
@@ -21,6 +22,7 @@ import {
 } from '../utils/dateFilter';
 import { DateRangeFilter } from './DateRangeFilter';
 import { BrandLogo } from './BrandLogo';
+import { GoogleCalendarModal } from './GoogleCalendarModal';
 import { ImportLogsModal, type ImportLogKind } from './ImportLogsModal';
 import {
   isSoundEnabled,
@@ -80,13 +82,19 @@ export type SettingsSection =
 
 export function SettingsView({
   onOpenOnboarding,
+  onOpenCloudSync,
   initialSection,
 }: {
   onOpenOnboarding?: () => void;
+  onOpenCloudSync?: () => void;
   initialSection?: SettingsSection;
 }) {
+  const { user } = useAuth();
   const {
     state,
+    cloudSyncStatus,
+    googleAccessToken,
+    syncLocalFilesToSupabase,
     setAppMode,
     setPartnerMode,
     setCurrency,
@@ -150,6 +158,8 @@ export function SettingsView({
   const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [gcalSettingsOpen, setGcalSettingsOpen] = useState(false);
+  const [syncingFilesNow, setSyncingFilesNow] = useState(false);
   const [importKind, setImportKind] = useState<ImportLogKind>('Transactions');
   const [importLogDateFilter, setImportLogDateFilter] =
     useState<DateRangeFilterValue>(DEFAULT_DATE_RANGE);
@@ -2541,6 +2551,131 @@ export function SettingsView({
                   </button>
                 </form>
               </section>
+
+              <section className="rounded-[20px] border border-[#E5E7E0] bg-white p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-[14.5px] font-semibold text-[#18191B]">
+                      Cloud Sync &amp; Google Drive
+                    </h2>
+                    <p className="mt-0.5 text-[11.5px] text-[#6C6E68]">
+                      Manage Supabase cross-PC sync and Google Calendar / Drive settings from one place.
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E7E0] bg-[#FAFBF8] p-3.5">
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-[#18191B]">
+                        Supabase Cloud Sync
+                      </div>
+                      <div className="truncate text-[11px] text-[#6C6E68]">
+                        {user
+                          ? `${user.email} · ${cloudSyncStatus === 'synced' ? 'Synced' : cloudSyncStatus}`
+                          : 'Not signed in — sign in once per browser'}
+                      </div>
+                    </div>
+                    {onOpenCloudSync && (
+                      <button
+                        type="button"
+                        onClick={onOpenCloudSync}
+                        className="shrink-0 rounded-full border border-[#E5E7E0] bg-white px-3 py-1.5 text-[11.5px] font-medium text-[#18191B] hover:bg-[#F3F4EE]"
+                      >
+                        {user ? 'Manage' : 'Sign In'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E7E0] bg-[#FAFBF8] p-3.5">
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-[#18191B]">
+                        Google Calendar &amp; Drive
+                      </div>
+                      <div className="truncate text-[11px] text-[#6C6E68]">
+                        {googleAccessToken
+                          ? 'Connected'
+                          : state.googleCalendarConfig?.oauthRefreshToken
+                            ? 'Permanent refresh active'
+                            : 'Configure OAuth & Drive'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setGcalSettingsOpen(true)}
+                      className="shrink-0 rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1.5 text-[11.5px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
+                    >
+                      Configure
+                    </button>
+                  </div>
+                </div>
+
+                {/* Cross-Device Files Sync Row */}
+                {(() => {
+                  const noteFiles = state.notes.reduce(
+                    (sum, n) => sum + (n.attachments?.length ?? 0),
+                    0
+                  );
+                  const voiceFiles = state.notes.reduce(
+                    (sum, n) => sum + (n.audioClips?.length ?? 0),
+                    0
+                  );
+                  const vaultFiles = state.vaultDocs.filter(
+                    (d) => Boolean(d.fileName)
+                  ).length;
+                  const totalFiles = noteFiles + voiceFiles + vaultFiles;
+                  return (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E5E7E0] bg-[#FAFBF8] p-3.5">
+                      <div className="min-w-0">
+                        <div className="text-[12.5px] font-semibold text-[#18191B]">
+                          All Cross-Device Files ({totalFiles})
+                        </div>
+                        <div className="text-[11px] text-[#6C6E68]">
+                          {noteFiles} Note files · {voiceFiles} Voice memos · {vaultFiles} Vault docs (images, PDFs, audio &amp; documents)
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={syncingFilesNow}
+                        onClick={async () => {
+                          if (!user) {
+                            onOpenCloudSync?.();
+                            return;
+                          }
+                          setSyncingFilesNow(true);
+                          try {
+                            const res = await syncLocalFilesToSupabase();
+                            if (res.error) {
+                              flash(res.error);
+                            } else if (res.needsSchema && res.failed > 0) {
+                              flash(
+                                'Run supabase/schema.sql in Supabase SQL Editor to sync large files across all PCs.'
+                              );
+                            } else if (res.uploaded > 0) {
+                              flash(`Synced ${res.uploaded} file(s) across all devices.`);
+                            } else {
+                              flash('All local files are already synced to cloud.');
+                            }
+                          } finally {
+                            setSyncingFilesNow(false);
+                          }
+                        }}
+                        className="shrink-0 rounded-full border border-[#E5E7E0] bg-white px-3.5 py-1.5 text-[11.5px] font-medium text-[#18191B] hover:bg-[#F3F4EE] disabled:opacity-50"
+                      >
+                        {syncingFilesNow
+                          ? 'Syncing...'
+                          : user
+                            ? 'Sync All Files'
+                            : 'Sign In to Sync'}
+                      </button>
+                    </div>
+                  );
+                })()}
+              </section>
+
+              <GoogleCalendarModal
+                open={gcalSettingsOpen}
+                onClose={() => setGcalSettingsOpen(false)}
+              />
             </div>
           )}
 

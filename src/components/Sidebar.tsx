@@ -304,23 +304,15 @@ export function Sidebar({
               {z.label}
             </button>
           ))}
-          <button
-            type="button"
-            onClick={() => {
-              const next = !state.partnerMode;
-              setPartnerMode(next);
-              if (next && !PARTNER_ALLOWED_VIEWS.includes(activeView)) {
-                onSelectView('dashboard');
-              }
-            }}
-            className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium ${
-              state.partnerMode
-                ? 'border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
-                : 'border border-[#E5E7EB] bg-[#FAFAFA] text-[#6B7280]'
-            }`}
-          >
-            Partner View
-          </button>
+          {state.partnerMode && (
+            <button
+              type="button"
+              onClick={() => setPartnerMode(false)}
+              className="shrink-0 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-medium text-[#92400E]"
+            >
+              Shared View
+            </button>
+          )}
         </nav>
 
         <nav className="mt-1.5 flex gap-1 overflow-x-auto pb-1">

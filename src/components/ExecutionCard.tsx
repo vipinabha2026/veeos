@@ -227,14 +227,13 @@ export function ExecutionCard({
                       </div>
                     </div>
 
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[#475569] tabular-nums">
-                      <span className="rounded bg-[#F8FAFC] px-1.5 py-0.5 text-[#64748B]">
+                    <div className="mt-2 grid grid-cols-1 overflow-hidden rounded-lg border border-[#E2E8F0] text-[11.5px] tabular-nums sm:grid-cols-2">
+                      <div className="bg-[#F8FAFC] px-2.5 py-1.5 text-[#64748B]">
                         {row.currentValue}
-                      </span>
-                      <span className="font-semibold text-[#4F46E5]">→</span>
-                      <span className="rounded bg-[#ECFDF5] px-1.5 py-0.5 font-semibold text-[#059669]">
+                      </div>
+                      <div className="border-t border-[#E2E8F0] bg-[#ECFDF5]/70 px-2.5 py-1.5 font-medium text-[#065F46] sm:border-t-0 sm:border-l-2 sm:border-l-[#10B981]">
                         {row.proposedValue}
-                      </span>
+                      </div>
                     </div>
 
                     {isEditing && (
