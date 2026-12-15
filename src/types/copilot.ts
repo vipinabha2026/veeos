@@ -4,6 +4,8 @@ import type {
   EnergyLevel,
   EnergyRequired,
   FinanceBucket,
+  ProjectStatus,
+  Task,
   ViewId,
   Zone,
 } from './cadence';
@@ -44,7 +46,11 @@ export interface CopilotAction {
     | 'LOG_HABIT'
     | 'COMPLETE_TASK'
     | 'BULK_UPDATE_TASKS'
-    | 'SAFE_DELETE_TASKS';
+    | 'SAFE_DELETE_TASKS'
+    | 'PARK_TASK'
+    | 'UNPARK_SCHEDULE_TASK'
+    | 'PARK_PROJECT'
+    | 'CREATE_PROJECT_AND_TASK';
   id?: string;
   actionType?: string;
   targetSpace?: string;
@@ -60,6 +66,9 @@ export interface CopilotAction {
   goalId?: string;
   zone?: Zone;
   projectTag?: string;
+  projectName?: string;
+  projectStatus?: ProjectStatus;
+  taskStatus?: Task['status'];
   energyRequired?: EnergyRequired;
   energy?: EnergyLevel;
   durationMinutes?: number;
@@ -115,7 +124,8 @@ export interface ClarificationPromptPayload {
       | 'task_reschedule'
       | 'task_create'
       | 'event_create'
-      | 'multi_capture';
+      | 'multi_capture'
+      | 'project_resolution';
     amount?: number;
     date?: string;
     title?: string;
@@ -123,6 +133,7 @@ export interface ClarificationPromptPayload {
     hours?: number;
     zone?: Zone;
     projectTag?: string;
+    missingProjectName?: string;
     time?: string;
     recurrenceRule?: 'Daily' | 'Weekdays' | 'Weekly' | 'Monthly';
     candidateTasks?: Array<{
@@ -191,6 +202,11 @@ export interface ProposedDiffRow {
   itemTitle: string;
   currentValue: string;
   proposedValue: string;
+  projectId?: string;
+  projectBadge?: string;
+  statusBadge?: 'Parked' | 'Scheduled' | 'Todo';
+  calendarSyncedBadge?: boolean;
+  createdTaskId?: string;
   action: CopilotAction;
 }
 

@@ -169,19 +169,111 @@ export function resolveBrainDumpZone(item: BrainDumpItem): Zone {
   return 'Personal';
 }
 
+export function normalizeProjectKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\.(com|in|io|org|net|co|app)\b/g, '')
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+}
+
+export interface ProjectResolutionResult {
+  matched: Project | null;
+  extractedName: string | null;
+  ambiguous: Project[];
+}
+
+/**
+ * Deterministic project resolver:
+ * 1. Exact / space-stripped / domain-stripped match across ALL projects (including Parked).
+ * 2. Extracts explicit unknown project names ("in <Name> project", "for <Name>") without silently falling back.
+ */
+export function resolveProjectEntity(
+  textOrName: string,
+  projects: Project[]
+): ProjectResolutionResult {
+  const raw = textOrName.trim();
+  if (!raw) return { matched: null, extractedName: null, ambiguous: [] };
+  const normInput = normalizeProjectKey(raw);
+
+  // 1. Direct exact normalized match against project name or tag
+  for (const proj of projects) {
+    const nName = normalizeProjectKey(proj.name);
+    const nTag = proj.projectTag ? normalizeProjectKey(proj.projectTag) : '';
+    if (
+      (nName && normInput === nName) ||
+      (nTag && normInput === nTag)
+    ) {
+      return { matched: proj, extractedName: proj.name, ambiguous: [] };
+    }
+  }
+
+  // 2. Match project mentioned anywhere in a natural-language sentence (longest name first)
+  const sorted = [...projects].sort((a, b) => b.name.length - a.name.length);
+  const sentenceMatches: Project[] = [];
+  for (const proj of sorted) {
+    const nName = normalizeProjectKey(proj.name);
+    const nTag = proj.projectTag ? normalizeProjectKey(proj.projectTag) : '';
+    if (
+      (nName.length >= 3 && normInput.includes(nName)) ||
+      (nTag.length >= 3 && normInput.includes(nTag))
+    ) {
+      sentenceMatches.push(proj);
+    }
+  }
+  if (sentenceMatches.length === 1) {
+    return {
+      matched: sentenceMatches[0],
+      extractedName: sentenceMatches[0].name,
+      ambiguous: [],
+    };
+  }
+  if (sentenceMatches.length > 1) {
+    // Prefer exact word-boundary match before flagging ambiguous
+    const lower = raw.toLowerCase();
+    const wordMatch = sentenceMatches.find((p) =>
+      new RegExp(`\\b${p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(
+        lower
+      )
+    );
+    if (wordMatch) {
+      return { matched: wordMatch, extractedName: wordMatch.name, ambiguous: [] };
+    }
+    return { matched: null, extractedName: null, ambiguous: sentenceMatches };
+  }
+
+  // 3. Extract explicit unrecognized project phrase ("in <Name> project", "under <Name>", "project <Name>")
+  const explicitMatch =
+    /\b(?:in|under|for)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9._-]*(?:\s+[A-Za-z0-9._-]+)?)\s+project\b/i.exec(
+      raw
+    ) ||
+    /\bproject\s+([A-Za-z0-9][A-Za-z0-9._-]*)\b/i.exec(raw) ||
+    /\b(?:in|under)\s+([A-Z][A-Za-z0-9._-]{2,})\b/.exec(raw);
+  const candidate = explicitMatch?.[1]?.trim() ?? null;
+  if (
+    candidate &&
+    !/^(work|projects?|personal|today|tomorrow|parked|backlog|this|that|my|the|a|an)$/i.test(
+      candidate
+    )
+  ) {
+    return { matched: null, extractedName: candidate, ambiguous: [] };
+  }
+
+  return { matched: null, extractedName: null, ambiguous: [] };
+}
+
 export function inferProjectTagFromText(
   text: string,
   projects: Project[]
 ): string | undefined {
-  const lower = text.toLowerCase();
-  for (const proj of projects) {
-    if (lower.includes(proj.name.toLowerCase())) {
-      return proj.name;
-    }
-  }
-  if (lower.includes('readymade')) return 'Readymadefiles';
-  if (lower.includes('expertcivil')) return 'ExpertCivil';
-  if (lower.includes('livfloor')) return 'LivFloor';
+  const res = resolveProjectEntity(text, projects);
+  if (res.matched) return res.matched.name;
+  const norm = normalizeProjectKey(text);
+  if (norm.includes('readymade')) return 'Readymadefiles';
+  if (norm.includes('expertcivil')) return 'ExpertCivil';
+  if (norm.includes('livfloor')) return 'LivFloor';
+  if (norm.includes('importerr')) return 'Importerr';
+  if (norm.includes('jypto')) return 'Jypto';
   return undefined;
 }
 

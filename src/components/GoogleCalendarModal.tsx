@@ -33,6 +33,9 @@ export function GoogleCalendarModal({ open, onClose }: GoogleCalendarModalProps)
     importIcsEventsText,
     syncAllPendingNotificationsToGoogle,
     syncLocalFilesToDrive,
+    pendingCalendarSyncCount,
+    flushPendingCalendarSync,
+    registerCalendarPushWatch,
   } = useCadence();
 
   const cfg = state.googleCalendarConfig ?? {
@@ -336,6 +339,91 @@ export function GoogleCalendarModal({ open, onClose }: GoogleCalendarModalProps)
                   </button>
                 </div>
               )}
+            </div>
+          </details>
+
+          {/* Workspace-to-Calendar Mapping & Two-Way Push Channel */}
+          <details className="pt-1 text-[11.5px]">
+            <summary className="flex cursor-pointer items-center justify-between font-medium text-[#4F46E5]">
+              <span>Workspace Calendars &amp; Push Notifications</span>
+              {pendingCalendarSyncCount > 0 && (
+                <span className="rounded-full bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-semibold text-[#92400E]">
+                  {pendingCalendarSyncCount} queued
+                </span>
+              )}
+            </summary>
+            <div className="mt-2 space-y-2.5 rounded-xl border border-[#E5E7EB] bg-white p-3">
+              <p className="text-[11px] text-[#6B7280]">
+                Map each workspace to a dedicated Google Calendar ID (or leave blank to use <code className="rounded bg-[#F3F4F6] px-1">primary</code> with color coding &amp; <code className="rounded bg-[#F3F4F6] px-1">[Zone]</code> prefixes).
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {(['Work', 'Projects', 'Personal'] as const).map((z) => (
+                  <label key={z} className="text-[11px] font-medium text-[#374151]">
+                    {z} Calendar ID
+                    <input
+                      type="text"
+                      value={cfg.workspaceCalendarMap?.[z] ?? ''}
+                      onChange={(e) =>
+                        updateGoogleCalendarConfig({
+                          workspaceCalendarMap: {
+                            ...(cfg.workspaceCalendarMap ?? {}),
+                            [z]: e.target.value,
+                          },
+                        })
+                      }
+                      placeholder={cfg.calendarId || 'primary'}
+                      className="mt-1 w-full rounded-lg border border-[#E5E7EB] bg-[#FAFAFC] px-2 py-1 text-[11.5px] text-[#111827]"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  type="url"
+                  value={cfg.webhookUrl ?? ''}
+                  onChange={(e) =>
+                    updateGoogleCalendarConfig({ webhookUrl: e.target.value })
+                  }
+                  placeholder="Optional HTTPS webhook URL for events.watch push"
+                  className="min-w-0 flex-1 rounded-lg border border-[#E5E7EB] bg-[#FAFAFC] px-2.5 py-1 text-[11.5px] text-[#111827]"
+                />
+                <button
+                  type="button"
+                  disabled={busy || !googleAccessToken || !(cfg.webhookUrl ?? '').trim()}
+                  onClick={async () => {
+                    setBusy(true);
+                    const res = await registerCalendarPushWatch(cfg.webhookUrl ?? '');
+                    setBusy(false);
+                    setStatusMsg({
+                      ok: res.ok,
+                      text: res.ok
+                        ? `Registered Google Calendar push watch (${res.resourceId}).`
+                        : res.error || 'Watch registration failed.',
+                    });
+                  }}
+                  className="rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-50"
+                >
+                  Enable Push Watch
+                </button>
+                {pendingCalendarSyncCount > 0 && googleAccessToken && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      const res = await flushPendingCalendarSync();
+                      setBusy(false);
+                      setStatusMsg({
+                        ok: res.ok,
+                        text: `Flushed ${res.flushed} queued calendar update(s).`,
+                      });
+                    }}
+                    className="rounded-lg bg-[#059669] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#047857]"
+                  >
+                    Flush Queued ({pendingCalendarSyncCount})
+                  </button>
+                )}
+              </div>
             </div>
           </details>
 

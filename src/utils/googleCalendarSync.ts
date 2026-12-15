@@ -1,4 +1,33 @@
-import type { CalendarReminder } from '../types/cadence';
+import type {
+  CalendarReminder,
+  GoogleCalendarConfig,
+  Zone,
+} from '../types/cadence';
+
+export const ZONE_GOOGLE_COLOR_ID: Record<Zone, string> = {
+  Work: '9',
+  Projects: '10',
+  Personal: '6',
+};
+
+export function getTargetCalendarIdForZone(
+  zone: Zone | undefined,
+  cfg?: Partial<GoogleCalendarConfig>
+): string {
+  if (zone && cfg?.workspaceCalendarMap?.[zone]?.trim()) {
+    return cfg.workspaceCalendarMap[zone]!.trim();
+  }
+  return (cfg?.calendarId || 'primary').trim() || 'primary';
+}
+
+export class GoogleCalendarApiError extends Error {
+  status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = 'GoogleCalendarApiError';
+    this.status = status;
+  }
+}
 
 export interface GoogleTokenResult {
   accessToken: string;
@@ -17,10 +46,13 @@ interface GoogleEventReminderOverride {
 
 interface GoogleCalendarApiEvent {
   id: string;
+  etag?: string;
+  updated?: string;
   status?: string;
   summary?: string;
   description?: string;
   location?: string;
+  colorId?: string;
   start?: GoogleEventDateTime;
   end?: GoogleEventDateTime;
   attendees?: { displayName?: string; email?: string }[];
@@ -28,6 +60,21 @@ interface GoogleCalendarApiEvent {
     useDefault?: boolean;
     overrides?: GoogleEventReminderOverride[];
   };
+  extendedProperties?: {
+    private?: Record<string, string>;
+  };
+}
+
+export type FetchedGoogleCalendarItem = Omit<CalendarReminder, 'id'> & {
+  isLifeWorkOsEcho?: boolean;
+  veeosId?: string;
+};
+
+export interface FetchGoogleCalendarResult {
+  events: FetchedGoogleCalendarItem[];
+  deletedGoogleIds: string[];
+  nextSyncToken?: string;
+  fullSyncReset?: boolean;
 }
 
 interface GoogleTokenClient {
@@ -298,13 +345,95 @@ function classifyCategory(
   return 'Couple & Personal';
 }
 
-export async function fetchGoogleCalendarEvents(opts: {
+function mapGoogleApiEventToReminder(
+  ev: GoogleCalendarApiEvent,
+  calendarId: string
+): FetchedGoogleCalendarItem {
+  let dateStr = toLocalIsoDate(new Date());
+  let startTime = '09:00';
+  let endTime = '10:00';
+
+  if (ev.start?.dateTime) {
+    const s = new Date(ev.start.dateTime);
+    if (!Number.isNaN(s.getTime())) {
+      dateStr = toLocalIsoDate(s);
+      startTime = toLocalHHMM(s);
+    }
+    if (ev.end?.dateTime) {
+      const e = new Date(ev.end.dateTime);
+      if (!Number.isNaN(e.getTime())) {
+        endTime = toLocalHHMM(e);
+      }
+    }
+  } else if (ev.start?.date) {
+    dateStr = ev.start.date;
+    startTime = '09:00';
+    endTime = '10:00';
+  }
+
+  const overrides = ev.reminders?.overrides ?? [];
+  const firstOverride = overrides[0];
+  const hasEmail = overrides.some((o) => o.method === 'email');
+  const hasPopup = overrides.some((o) => o.method === 'popup');
+  const notifyMethod: CalendarReminder['notifyMethod'] =
+    overrides.length === 0
+      ? ev.reminders?.useDefault === false
+        ? 'none'
+        : 'popup'
+      : hasEmail && hasPopup
+        ? 'both'
+        : hasEmail
+          ? 'email'
+          : 'popup';
+
+  const priv = ev.extendedProperties?.private;
+  const isLifeWorkOsEcho = priv?.source === 'life_work_os';
+  const rawSummary = ev.summary || 'Google Event';
+  const strippedSummary = isLifeWorkOsEcho
+    ? rawSummary.replace(/^\[(Work|Projects(?:\s*\/\s*[^\]\n]+)?|Personal)\]\s*/i, '')
+    : rawSummary;
+  const zoneFromPriv =
+    priv?.zone === 'Work' || priv?.zone === 'Projects' || priv?.zone === 'Personal'
+      ? (priv.zone as Zone)
+      : undefined;
+
+  return {
+    title: strippedSummary,
+    date: dateStr,
+    time: startTime,
+    endTime,
+    location: ev.location || undefined,
+    notes: ev.description || undefined,
+    participants: ev.attendees
+      ?.map((a) => a.displayName || a.email || '')
+      .filter(Boolean)
+      .slice(0, 6),
+    category: classifyCategory(strippedSummary, ev.description),
+    zone: zoneFromPriv,
+    projectTag: priv?.projectTag || undefined,
+    syncedToGoogle: true,
+    googleEventId: ev.id,
+    googleCalendarId: calendarId,
+    googleEtag: ev.etag,
+    googleUpdatedAt: ev.updated,
+    lastSyncedAt: new Date().toISOString(),
+    notifyMinutesBefore:
+      typeof firstOverride?.minutes === 'number' ? firstOverride.minutes : 15,
+    notifyMethod,
+    isLifeWorkOsEcho,
+    veeosId: priv?.veeosId,
+  };
+}
+
+export async function fetchGoogleCalendarEventsIncremental(opts: {
   accessToken: string;
   calendarId?: string;
+  syncToken?: string;
   timeMinIso?: string;
   timeMaxIso?: string;
-}): Promise<Omit<CalendarReminder, 'id'>[]> {
-  const calId = encodeURIComponent((opts.calendarId || 'primary').trim());
+}): Promise<FetchGoogleCalendarResult> {
+  const rawCalId = (opts.calendarId || 'primary').trim() || 'primary';
+  const calId = encodeURIComponent(rawCalId);
   const now = new Date();
   const min =
     opts.timeMinIso ??
@@ -313,97 +442,77 @@ export async function fetchGoogleCalendarEvents(opts: {
     opts.timeMaxIso ??
     new Date(now.getFullYear(), now.getMonth() + 2, 0, 23, 59, 59).toISOString();
 
-  const url = new URL(
-    `https://www.googleapis.com/calendar/v3/calendars/${calId}/events`
-  );
-  url.searchParams.set('singleEvents', 'true');
-  url.searchParams.set('orderBy', 'startTime');
-  url.searchParams.set('maxResults', '100');
-  url.searchParams.set('timeMin', min);
-  url.searchParams.set('timeMax', max);
+  const runRequest = async (useSyncToken?: string) => {
+    const url = new URL(
+      `https://www.googleapis.com/calendar/v3/calendars/${calId}/events`
+    );
+    url.searchParams.set('maxResults', '250');
+    url.searchParams.set('showDeleted', 'true');
+    if (useSyncToken) {
+      url.searchParams.set('syncToken', useSyncToken);
+    } else {
+      url.searchParams.set('singleEvents', 'true');
+      url.searchParams.set('orderBy', 'startTime');
+      url.searchParams.set('timeMin', min);
+      url.searchParams.set('timeMax', max);
+    }
+    return fetch(url.toString(), {
+      headers: {
+        Authorization: `Bearer ${opts.accessToken}`,
+      },
+    });
+  };
 
-  const res = await fetch(url.toString(), {
-    headers: {
-      Authorization: `Bearer ${opts.accessToken}`,
-    },
-  });
+  let fullSyncReset = false;
+  let res = await runRequest(opts.syncToken);
+  if (res.status === 410 && opts.syncToken) {
+    fullSyncReset = true;
+    res = await runRequest(undefined);
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     if (res.status === 401) {
-      throw new Error(
-        'Google Calendar token expired or unauthorized. Reconnect Google Calendar.'
+      throw new GoogleCalendarApiError(
+        'Google Calendar token expired or unauthorized. Reconnect Google Calendar.',
+        401
       );
     }
-    throw new Error(
-      `Google Calendar fetch failed (${res.status}): ${errText.slice(0, 140)}`
+    throw new GoogleCalendarApiError(
+      `Google Calendar fetch failed (${res.status}): ${errText.slice(0, 140)}`,
+      res.status
     );
   }
 
-  const data = (await res.json()) as { items?: GoogleCalendarApiEvent[] };
+  const data = (await res.json()) as {
+    items?: GoogleCalendarApiEvent[];
+    nextSyncToken?: string;
+    nextPageToken?: string;
+  };
   const items = data.items ?? [];
-
-  return items
+  const deletedGoogleIds = items
+    .filter((ev) => ev.status === 'cancelled' && ev.id)
+    .map((ev) => ev.id);
+  const events = items
     .filter((ev) => ev.status !== 'cancelled' && ev.summary)
-    .map((ev) => {
-      let dateStr = toLocalIsoDate(new Date());
-      let startTime = '09:00';
-      let endTime = '10:00';
+    .map((ev) => mapGoogleApiEventToReminder(ev, rawCalId));
 
-      if (ev.start?.dateTime) {
-        const s = new Date(ev.start.dateTime);
-        if (!Number.isNaN(s.getTime())) {
-          dateStr = toLocalIsoDate(s);
-          startTime = toLocalHHMM(s);
-        }
-        if (ev.end?.dateTime) {
-          const e = new Date(ev.end.dateTime);
-          if (!Number.isNaN(e.getTime())) {
-            endTime = toLocalHHMM(e);
-          }
-        }
-      } else if (ev.start?.date) {
-        dateStr = ev.start.date;
-        startTime = '09:00';
-        endTime = '10:00';
-      }
+  return {
+    events,
+    deletedGoogleIds,
+    nextSyncToken: data.nextSyncToken,
+    fullSyncReset,
+  };
+}
 
-      const overrides = ev.reminders?.overrides ?? [];
-      const firstOverride = overrides[0];
-      const hasEmail = overrides.some((o) => o.method === 'email');
-      const hasPopup = overrides.some((o) => o.method === 'popup');
-      const notifyMethod: CalendarReminder['notifyMethod'] =
-        overrides.length === 0
-          ? ev.reminders?.useDefault === false
-            ? 'none'
-            : 'popup'
-          : hasEmail && hasPopup
-            ? 'both'
-            : hasEmail
-              ? 'email'
-              : 'popup';
-
-      return {
-        title: ev.summary || 'Google Event',
-        date: dateStr,
-        time: startTime,
-        endTime,
-        location: ev.location || undefined,
-        notes: ev.description || undefined,
-        participants: ev.attendees
-          ?.map((a) => a.displayName || a.email || '')
-          .filter(Boolean)
-          .slice(0, 6),
-        category: classifyCategory(ev.summary || '', ev.description),
-        syncedToGoogle: true,
-        googleEventId: ev.id,
-        notifyMinutesBefore:
-          typeof firstOverride?.minutes === 'number'
-            ? firstOverride.minutes
-            : 15,
-        notifyMethod,
-      };
-    });
+export async function fetchGoogleCalendarEvents(opts: {
+  accessToken: string;
+  calendarId?: string;
+  timeMinIso?: string;
+  timeMaxIso?: string;
+}): Promise<Omit<CalendarReminder, 'id'>[]> {
+  const res = await fetchGoogleCalendarEventsIncremental(opts);
+  return res.events;
 }
 
 function buildReminderOverrides(
@@ -440,12 +549,31 @@ function toRfc3339Local(dateIso: string, hhmm: string): string {
   return `${local.getFullYear()}-${pad2(local.getMonth() + 1)}-${pad2(local.getDate())}T${pad2(local.getHours())}:${pad2(local.getMinutes())}:00${sign}${offH}:${offM}`;
 }
 
+function formatGoogleSummaryWithPrefix(r: CalendarReminder): string {
+  const cleanTitle = r.title.trim();
+  if (/^\[(Work|Projects|Personal)/i.test(cleanTitle)) return cleanTitle;
+  const z = r.zone;
+  if (!z) return cleanTitle;
+  if (z === 'Projects' && r.projectTag) {
+    return `[Projects / ${r.projectTag}] ${cleanTitle}`;
+  }
+  return `[${z}] ${cleanTitle}`;
+}
+
 export async function pushEventToGoogleCalendar(opts: {
   accessToken: string;
   calendarId?: string;
   reminder: CalendarReminder;
-}): Promise<{ googleEventId: string }> {
-  const calId = encodeURIComponent((opts.calendarId || 'primary').trim());
+}): Promise<{
+  googleEventId: string;
+  googleEtag?: string;
+  googleUpdatedAt?: string;
+  calendarId: string;
+}> {
+  const rawCalId =
+    (opts.reminder.googleCalendarId || opts.calendarId || 'primary').trim() ||
+    'primary';
+  const calId = encodeURIComponent(rawCalId);
   const r = opts.reminder;
   const startIso = toRfc3339Local(r.date, r.time || '09:00');
   const endHm =
@@ -462,12 +590,16 @@ export async function pushEventToGoogleCalendar(opts: {
     r.notifyMethod ?? 'popup'
   );
 
+  const zonePrefix =
+    rawCalId === 'primary' ? formatGoogleSummaryWithPrefix(r) : r.title.trim();
+
   const body = {
-    summary: r.title,
+    summary: zonePrefix,
     location: r.location,
+    colorId: r.zone ? ZONE_GOOGLE_COLOR_ID[r.zone] : undefined,
     description:
       r.notes ||
-      `Scheduled in VeeOS (${r.category})${r.participants?.length ? ` · With: ${r.participants.join(', ')}` : ''}`,
+      `Scheduled in VeeOS (${r.zone ?? r.category}${r.projectTag ? ` · ${r.projectTag}` : ''})${r.participants?.length ? ` · With: ${r.participants.join(', ')}` : ''}`,
     start: {
       dateTime: startIso,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
@@ -480,6 +612,14 @@ export async function pushEventToGoogleCalendar(opts: {
       useDefault: false,
       overrides,
     },
+    extendedProperties: {
+      private: {
+        source: 'life_work_os',
+        veeosId: r.id,
+        zone: r.zone || '',
+        projectTag: r.projectTag || '',
+      },
+    },
   };
 
   const isUpdate = Boolean(r.googleEventId);
@@ -487,7 +627,7 @@ export async function pushEventToGoogleCalendar(opts: {
     ? `https://www.googleapis.com/calendar/v3/calendars/${calId}/events/${encodeURIComponent(r.googleEventId!)}`
     : `https://www.googleapis.com/calendar/v3/calendars/${calId}/events`;
 
-  const res = await fetch(endpoint, {
+  let res = await fetch(endpoint, {
     method: isUpdate ? 'PATCH' : 'POST',
     headers: {
       Authorization: `Bearer ${opts.accessToken}`,
@@ -496,18 +636,118 @@ export async function pushEventToGoogleCalendar(opts: {
     body: JSON.stringify(body),
   });
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    if (res.status === 401) {
-      throw new Error('Google token expired. Reconnect Google Calendar.');
-    }
-    throw new Error(
-      `Failed to send to Google Calendar (${res.status}): ${errText.slice(0, 140)}`
+  // If remote event was deleted in Google Calendar, re-insert cleanly
+  if (isUpdate && (res.status === 404 || res.status === 410)) {
+    res = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${calId}/events`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${opts.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }
     );
   }
 
-  const created = (await res.json()) as { id: string };
-  return { googleEventId: created.id };
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    if (res.status === 401) {
+      throw new GoogleCalendarApiError(
+        'Google token expired. Reconnect Google Calendar.',
+        401
+      );
+    }
+    throw new GoogleCalendarApiError(
+      `Failed to send to Google Calendar (${res.status}): ${errText.slice(0, 140)}`,
+      res.status
+    );
+  }
+
+  const created = (await res.json()) as {
+    id: string;
+    etag?: string;
+    updated?: string;
+  };
+  return {
+    googleEventId: created.id,
+    googleEtag: created.etag,
+    googleUpdatedAt: created.updated,
+    calendarId: rawCalId,
+  };
+}
+
+export async function deleteEventFromGoogleCalendar(opts: {
+  accessToken: string;
+  calendarId?: string;
+  googleEventId: string;
+}): Promise<{ ok: true }> {
+  const rawCalId = (opts.calendarId || 'primary').trim() || 'primary';
+  const calId = encodeURIComponent(rawCalId);
+  const endpoint = `https://www.googleapis.com/calendar/v3/calendars/${calId}/events/${encodeURIComponent(opts.googleEventId)}`;
+  const res = await fetch(endpoint, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${opts.accessToken}`,
+    },
+  });
+  if (res.ok || res.status === 404 || res.status === 410) {
+    return { ok: true };
+  }
+  const errText = await res.text().catch(() => '');
+  if (res.status === 401) {
+    throw new GoogleCalendarApiError(
+      'Google token expired. Reconnect Google Calendar.',
+      401
+    );
+  }
+  throw new GoogleCalendarApiError(
+    `Failed to delete Google Calendar event (${res.status}): ${errText.slice(0, 120)}`,
+    res.status
+  );
+}
+
+export async function registerGoogleCalendarWatch(opts: {
+  accessToken: string;
+  calendarId?: string;
+  webhookUrl: string;
+  channelId: string;
+}): Promise<{ resourceId: string; expiration?: string }> {
+  const rawCalId = (opts.calendarId || 'primary').trim() || 'primary';
+  const calId = encodeURIComponent(rawCalId);
+  const res = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/${calId}/events/watch`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${opts.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        id: opts.channelId,
+        type: 'web_hook',
+        address: opts.webhookUrl.trim(),
+      }),
+    }
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new GoogleCalendarApiError(
+      `Failed to register watch channel (${res.status}): ${errText.slice(0, 140)}`,
+      res.status
+    );
+  }
+  const data = (await res.json()) as {
+    resourceId: string;
+    expiration?: string;
+  };
+  return {
+    resourceId: data.resourceId,
+    expiration: data.expiration
+      ? new Date(Number(data.expiration)).toISOString()
+      : undefined,
+  };
 }
 
 function parseIcsDateTime(raw: string): { date: string; time: string } | null {

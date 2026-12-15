@@ -115,7 +115,12 @@ export interface Task {
     time: string;
     endTime: string;
   };
-  status: 'Todo' | 'Completed' | 'Deleted';
+  googleEventId?: string;
+  googleCalendarId?: string;
+  googleEtag?: string;
+  lastSyncedAt?: string;
+  googleUpdatedAt?: string;
+  status: 'Todo' | 'Parked' | 'Completed' | 'Deleted';
   assignee?: string;
   delegationStatus?: 'Actionable' | 'Waiting On';
   deferredToSunday?: boolean;
@@ -349,6 +354,10 @@ export interface CalendarReminder {
   status?: 'Scheduled' | 'Done' | 'Cancelled';
   syncedToGoogle: boolean;
   googleEventId?: string;
+  googleCalendarId?: string;
+  googleEtag?: string;
+  lastSyncedAt?: string;
+  googleUpdatedAt?: string;
   notifyMinutesBefore?: number;
   notifyMethod?: 'popup' | 'email' | 'both' | 'none';
   recurrenceRule?: 'Daily' | 'Weekdays' | 'Weekly' | 'Monthly';
@@ -371,6 +380,24 @@ export interface GoogleCalendarConfig {
   oauthExpiresAt?: number;
   oauthRefreshToken?: string;
   oauthProxyUrl?: string;
+  syncToken?: string;
+  syncTokensByCalendar?: Record<string, string>;
+  workspaceCalendarMap?: Partial<Record<Zone, string>>;
+  webhookUrl?: string;
+  watchChannelId?: string;
+  watchResourceId?: string;
+  watchExpiration?: string;
+}
+
+export interface PendingCalendarSyncOp {
+  id: string;
+  kind: 'upsert' | 'delete';
+  reminderId?: string;
+  googleEventId?: string;
+  calendarId: string;
+  reminder?: CalendarReminder;
+  updatedAt: string;
+  attempts: number;
 }
 
 export interface AppIntegration {
@@ -746,6 +773,7 @@ export interface CadenceState {
   billCategories: string[];
   customBrands: CustomBrandLogo[];
   importLogs: ImportLogEntry[];
+  pendingCalendarSyncQueue?: PendingCalendarSyncOp[];
   lastResetAt?: string;
   lastMonthlyRitualAt?: string;
 }

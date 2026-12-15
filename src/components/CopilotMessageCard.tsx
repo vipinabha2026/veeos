@@ -1,4 +1,4 @@
-import type { CustomSpace, SpaceEntry, ViewId } from '../types/cadence';
+import type { CustomSpace, Project, SpaceEntry, ViewId } from '../types/cadence';
 import type {
   BreakdownTaskDraft,
   ClarificationPromptPayload,
@@ -88,12 +88,19 @@ interface CopilotMessageCardProps {
   expandedWidth: boolean;
   spaces?: CustomSpace[];
   spaceEntries?: SpaceEntry[];
+  projects?: Project[];
+  googleCalendarConnected?: boolean;
   onJumpToView: (view: ViewId, spaceId?: string) => void;
   onStageHighlightAction: (hl: CopilotHighlightItem) => void;
   onUpdateDiffs: (proposalId: string, nextDiffs: ProposedDiffRow[]) => void;
   onApplyProposal: (proposalId: string) => void;
   onDismissProposal: (proposalId: string) => void;
   onUndoProposal: (proposalId: string) => void;
+  onChangeRowProject?: (
+    proposalId: string,
+    diffId: string,
+    nextProjectId: string
+  ) => void;
   onResolveClarification?: (
     messageId: string,
     values: Record<string, string>,
@@ -131,12 +138,15 @@ export function CopilotMessageCard({
   expandedWidth,
   spaces,
   spaceEntries,
+  projects,
+  googleCalendarConnected,
   onJumpToView,
   onStageHighlightAction,
   onUpdateDiffs,
   onApplyProposal,
   onDismissProposal,
   onUndoProposal,
+  onChangeRowProject,
   onResolveClarification,
   onEditClarification,
   onApplyBreakdown,
@@ -376,10 +386,13 @@ export function CopilotMessageCard({
       {proposal && (
         <ExecutionCard
           proposal={proposal}
+          projects={projects}
+          googleCalendarConnected={googleCalendarConnected}
           onUpdateDiffs={onUpdateDiffs}
           onApply={onApplyProposal}
           onDismiss={onDismissProposal}
           onUndo={onUndoProposal}
+          onChangeRowProject={onChangeRowProject}
           onJumpTo={onJumpToView}
         />
       )}

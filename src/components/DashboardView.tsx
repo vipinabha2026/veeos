@@ -92,6 +92,8 @@ export function DashboardView({
     addTeamMember,
     addPriorityLevel,
     toggleTask,
+    parkTask,
+    unparkTask,
     deleteTask,
     restoreTask,
     permanentlyDeleteTask,
@@ -331,9 +333,9 @@ export function DashboardView({
   const topWishlist = state.wishlist.filter((w) => !w.purchased).slice(0, 2);
 
   // Local UI & Modals
-  const [taskTab, setTaskTab] = useState<'Todo' | 'Completed' | 'Deleted'>(
-    'Todo'
-  );
+  const [taskTab, setTaskTab] = useState<
+    'Todo' | 'Parked' | 'Completed' | 'Deleted'
+  >('Todo');
   const [queueScope, setQueueScope] = useState<'my' | 'delegated'>('my');
   const [energyFilter, setEnergyFilter] = useState<EnergyFilter>('All');
   const [projectFilter, setProjectFilter] = useState<string>('All');
@@ -483,6 +485,14 @@ export function DashboardView({
   const visibleTodoTasks =
     queueScope === 'my' ? myTodoTasks : delegatedTodoTasks;
 
+  const parkedModeTasks = useMemo(() => {
+    return state.tasks.filter((task) => {
+      if (task.status !== 'Parked') return false;
+      if (resolveTaskZone(task, allProjectMap) !== effectiveZone) return false;
+      return isAnyDateInRange([task.createdAt], taskDateFilter);
+    });
+  }, [state.tasks, allProjectMap, effectiveZone, taskDateFilter]);
+
   const completedModeTasks = useMemo(() => {
     return state.tasks.filter((task) => {
       if (task.status !== 'Completed') return false;
@@ -502,9 +512,11 @@ export function DashboardView({
   const displayedQueueTasks =
     taskTab === 'Todo'
       ? visibleTodoTasks
-      : taskTab === 'Completed'
-        ? completedModeTasks
-        : deletedModeTasks;
+      : taskTab === 'Parked'
+        ? parkedModeTasks
+        : taskTab === 'Completed'
+          ? completedModeTasks
+          : deletedModeTasks;
 
   const effectiveTaskProjectId = modeActiveProjects.some(
     (p) => p.id === taskProjectId
@@ -1053,8 +1065,9 @@ export function DashboardView({
                 Today&apos;s Tasks
               </h2>
               <p className="text-[11.5px] text-[#6C6E68] tabular-nums">
-                {visibleTodoTasks.length} open · {completedModeTasks.length}{' '}
-                completed · {deletedModeTasks.length} in trash
+                {visibleTodoTasks.length} open · {parkedModeTasks.length} parked ·{' '}
+                {completedModeTasks.length} completed · {deletedModeTasks.length}{' '}
+                in trash
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1069,6 +1082,10 @@ export function DashboardView({
                 {(
                   [
                     { id: 'Todo', label: `Open (${visibleTodoTasks.length})` },
+                    {
+                      id: 'Parked',
+                      label: `Parked (${parkedModeTasks.length})`,
+                    },
                     {
                       id: 'Completed',
                       label: `Done (${completedModeTasks.length})`,
@@ -1459,7 +1476,31 @@ export function DashboardView({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2">
-                        {isTrash ? (
+                        {task.status === 'Parked' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                unparkTask(task.id);
+                                showToast(`Moved "${task.title}" back to Open.`);
+                              }}
+                              className="rounded-xl border border-[#E5E7E0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#18191B] hover:bg-[#18191B] hover:text-white transition-colors"
+                            >
+                              Unpark
+                            </button>
+                            <span className="rounded-xl border border-[#EAECE5] bg-[#FAFBF8] px-2.5 py-1 text-[11px] font-medium text-[#6C6E68] tabular-nums">
+                              {task.durationMinutes}m
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => deleteTask(task.id)}
+                              aria-label={`Move ${task.title} to Trash`}
+                              className="rounded-full p-1 text-[#8C8E87] opacity-0 transition-opacity hover:bg-[#FFF1F2] hover:text-red-600 group-hover:opacity-100 focus:opacity-100"
+                            >
+                              <TrashIcon className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        ) : isTrash ? (
                           <>
                             <button
                               type="button"
@@ -1520,6 +1561,19 @@ export function DashboardView({
                             <span className="rounded-xl border border-[#EAECE5] bg-[#FAFBF8] px-2.5 py-1 text-[11px] font-medium text-[#6C6E68] tabular-nums">
                               {task.durationMinutes}m
                             </span>
+                            {!isDone && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  parkTask(task.id);
+                                  showToast(`Parked "${task.title}" to backlog.`);
+                                }}
+                                title="Park task to backlog"
+                                className="rounded-full px-2 py-0.5 text-[10.5px] font-medium text-[#6C6E68] opacity-0 transition-opacity hover:bg-[#F3F4EE] hover:text-[#18191B] group-hover:opacity-100 focus:opacity-100"
+                              >
+                                Park
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => deleteTask(task.id)}

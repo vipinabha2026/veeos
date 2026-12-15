@@ -4,16 +4,21 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 import type { EncryptedVaultPayload } from '../utils/cryptoVault';
 import {
+  deleteEventFromGoogleCalendar,
   exchangeGoogleAuthCodeViaProxy,
-  fetchGoogleCalendarEvents,
+  fetchGoogleCalendarEventsIncremental,
   fetchIcsFromUrl,
+  getTargetCalendarIdForZone,
   GOOGLE_OAUTH_SCOPES,
+  GoogleCalendarApiError,
   parseIcsEvents,
   pushEventToGoogleCalendar,
   refreshGoogleAccessTokenViaProxy,
+  registerGoogleCalendarWatch,
   requestGoogleAccessToken,
   requestGoogleAuthCode,
   sendBrowserNotification,
+  type FetchedGoogleCalendarItem,
 } from '../utils/googleCalendarSync';
 import {
   clearAllVaultFiles,
@@ -211,9 +216,15 @@ interface CadenceContextValue {
     projectTag?: string;
     energyRequired?: EnergyRequired;
     dueDate?: string;
+    status?: Task['status'];
     recurrenceRule?: Task['recurrenceRule'];
     recurrenceLabel?: string;
-  }) => void;
+  }) => string;
+  parkTask: (taskId: string) => void;
+  unparkTask: (
+    taskId: string,
+    scheduleOpts?: { date: string; time: string; endTime?: string }
+  ) => void;
   updateTask: (
     taskId: string,
     patch: Partial<
@@ -307,7 +318,7 @@ interface CadenceContextValue {
     stage?: Project['stage'];
     monthlyRevenue?: number;
     monthlyBurn?: number;
-  }) => void;
+  }) => string;
   updateProjectStatus: (projectId: string, status: ProjectStatus) => void;
   deleteProject: (projectId: string) => void;
   updateStartupFields: (
@@ -490,6 +501,12 @@ interface CadenceContextValue {
     pushed: number;
     error?: string;
   }>;
+  calendarNeedsReconnect: boolean;
+  pendingCalendarSyncCount: number;
+  flushPendingCalendarSync: () => Promise<{ ok: boolean; flushed: number }>;
+  registerCalendarPushWatch: (
+    webhookUrl: string
+  ) => Promise<{ ok: boolean; resourceId?: string; error?: string }>;
   syncIntegration: (id: string, accountLabel?: string) => void;
   disconnectIntegration: (id: string) => void;
   importGrowwHoldings: (
@@ -1119,6 +1136,8 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   );
   const [sprintPaused, setSprintPaused] = useState(false);
   const [lastDeleted, setLastDeleted] = useState<DeletedRecord | null>(null);
+  const [calendarNeedsReconnect, setCalendarNeedsReconnect] = useState(false);
+  const lastFocusSyncMsRef = useRef<number>(0);
   const [googleAccessToken, setGoogleAccessTokenState] = useState<string | null>(() => {
     try {
       const raw =
@@ -1144,6 +1163,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   const setGoogleAccessToken = (token: string | null, expiresInSec = 3500) => {
     const expiresAt = token ? Date.now() + expiresInSec * 1000 : undefined;
     setGoogleAccessTokenState(token);
+    if (token) setCalendarNeedsReconnect(false);
     try {
       if (token) {
         const serialized = JSON.stringify({
@@ -1832,11 +1852,13 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     projectTag,
     energyRequired,
     dueDate,
+    status,
     recurrenceRule,
     recurrenceLabel,
   }) => {
     const trimmed = title.trim();
-    if (!trimmed) return;
+    if (!trimmed) return '';
+    const newId = makeId('task');
     setState((prev) => {
       const parentProj = prev.projects.find((p) => p.id === projectId);
       const resolvedZone =
@@ -1850,7 +1872,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         tasks: [
           {
-            id: makeId('task'),
+            id: newId,
             title: trimmed,
             projectId,
             zone: resolvedZone,
@@ -1864,7 +1886,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
             recurrenceRule,
             recurrenceLabel,
             snoozeCount: 0,
-            status: 'Todo',
+            status: status ?? 'Todo',
             assignee: assignee?.trim() || 'Me',
             delegationStatus: delegationStatus ?? 'Actionable',
             starredForWeek: false,
@@ -1874,6 +1896,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         ],
       };
     });
+    return newId;
   };
 
   const updateTask: CadenceContextValue['updateTask'] = (taskId, patch) => {
@@ -1908,6 +1931,22 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         focusLogs: nextFocusLogs,
       };
     });
+
+    const linkedTask = latestStateRef.current.tasks.find((t) => t.id === taskId);
+    if (
+      linkedTask?.scheduledEventId &&
+      (patch.title !== undefined ||
+        patch.projectTag !== undefined ||
+        patch.dueDate !== undefined ||
+        patch.durationMinutes !== undefined)
+    ) {
+      const evPatch: Partial<Omit<CalendarReminder, 'id'>> = {};
+      if (patch.title !== undefined) evPatch.title = patch.title;
+      if (patch.projectTag !== undefined) evPatch.projectTag = patch.projectTag;
+      if (patch.dueDate !== undefined) evPatch.date = patch.dueDate;
+      if (patch.durationMinutes !== undefined) evPatch.durationMins = patch.durationMinutes;
+      updateCalendarReminder(linkedTask.scheduledEventId, evPatch);
+    }
   };
 
   const snoozeTask = (taskId: string, deferToSunday = false) => {
@@ -2111,11 +2150,21 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTask = (taskId: string) => {
     const removed = state.tasks.find((t) => t.id === taskId);
+    const linkedEventId = removed?.scheduledEventId;
+    if (linkedEventId) {
+      deleteCalendarReminder(linkedEventId);
+    }
     setState((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) =>
         t.id === taskId
-          ? { ...t, status: 'Deleted', deletedAt: new Date().toISOString() }
+          ? {
+              ...t,
+              status: 'Deleted',
+              deletedAt: new Date().toISOString(),
+              scheduledEventId: undefined,
+              scheduledSlot: undefined,
+            }
           : t
       ),
     }));
@@ -2130,6 +2179,59 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
           ),
         }))
       );
+    }
+  };
+
+  const parkTask = (taskId: string) => {
+    const target = state.tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    if (target.scheduledEventId) {
+      deleteCalendarReminder(target.scheduledEventId);
+    }
+    setState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: 'Parked',
+              dueDate: undefined,
+              deferredToSunday: false,
+              scheduledEventId: undefined,
+              scheduledSlot: undefined,
+              googleEventId: undefined,
+            }
+          : t
+      ),
+    }));
+  };
+
+  const unparkTask: CadenceContextValue['unparkTask'] = (
+    taskId,
+    scheduleOpts
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: 'Todo',
+              dueDate: scheduleOpts?.date ?? t.dueDate,
+              deferredToSunday: false,
+            }
+          : t
+      ),
+    }));
+    if (scheduleOpts?.date && scheduleOpts?.time) {
+      const target = latestStateRef.current.tasks.find((t) => t.id === taskId);
+      const dur = target ? resolveTaskDurationMins(target) : 30;
+      const [h, m] = scheduleOpts.time.split(':').map(Number);
+      const endMins = (h || 9) * 60 + (m || 0) + dur;
+      const computedEnd =
+        scheduleOpts.endTime ??
+        `${String(Math.floor(endMins / 60)).padStart(2, '0')}:${String(endMins % 60).padStart(2, '0')}`;
+      scheduleTaskToSlot(taskId, scheduleOpts.date, scheduleOpts.time, computedEnd);
     }
   };
 
@@ -2228,14 +2330,15 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     monthlyBurn,
   }) => {
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!trimmed) return '';
+    const newId = makeId('proj');
     const startupFlag = isStartup ?? pillar === 'Startup Sprints';
     setState((prev) => ({
       ...prev,
       projects: [
         ...prev.projects,
         {
-          id: makeId('proj'),
+          id: newId,
           name: trimmed,
           pillar,
           zone: pillarToZone(pillar),
@@ -2251,6 +2354,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         },
       ],
     }));
+    return newId;
   };
 
   const updateProjectStatus = (projectId: string, status: ProjectStatus) => {
@@ -3435,45 +3539,139 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({ ...prev, geminiApiKey: cleaned }));
   };
 
+  const queueCalendarSyncOp = (
+    op: Omit<
+      NonNullable<CadenceState['pendingCalendarSyncQueue']>[number],
+      'id' | 'updatedAt' | 'attempts'
+    >
+  ) => {
+    setState((prev) => {
+      const existing = prev.pendingCalendarSyncQueue ?? [];
+      const filtered = existing.filter(
+        (item) =>
+          !(
+            (op.reminderId && item.reminderId === op.reminderId) ||
+            (op.googleEventId && item.googleEventId === op.googleEventId)
+          )
+      );
+      return {
+        ...prev,
+        pendingCalendarSyncQueue: [
+          ...filtered,
+          {
+            ...op,
+            id: makeId('csync'),
+            updatedAt: new Date().toISOString(),
+            attempts: 0,
+          },
+        ].slice(-100),
+      };
+    });
+  };
+
+  const handleGoogleSyncFailure = (
+    err: unknown,
+    fallbackOp?: Omit<
+      NonNullable<CadenceState['pendingCalendarSyncQueue']>[number],
+      'id' | 'updatedAt' | 'attempts'
+    >
+  ) => {
+    if (err instanceof GoogleCalendarApiError && err.status === 401) {
+      setCalendarNeedsReconnect(true);
+    }
+    if (fallbackOp) {
+      queueCalendarSyncOp(fallbackOp);
+    }
+  };
+
+  const syncReminderToGoogleAsync = (reminder: CalendarReminder) => {
+    const cfg = latestStateRef.current.googleCalendarConfig;
+    const targetCalId = getTargetCalendarIdForZone(reminder.zone, cfg);
+    if (!googleAccessToken) {
+      if (cfg?.oauthRefreshToken || cfg?.clientId) {
+        queueCalendarSyncOp({
+          kind: 'upsert',
+          reminderId: reminder.id,
+          googleEventId: reminder.googleEventId,
+          calendarId: targetCalId,
+          reminder,
+        });
+      }
+      return;
+    }
+    if (cfg?.autoPushWithNotification === false || reminder.notifyMethod === 'none') {
+      return;
+    }
+    void pushEventToGoogleCalendar({
+      accessToken: googleAccessToken,
+      calendarId: targetCalId,
+      reminder,
+    })
+      .then((res) => {
+        const syncedAt = new Date().toISOString();
+        setCalendarNeedsReconnect(false);
+        setState((prev) => ({
+          ...prev,
+          calendarReminders: prev.calendarReminders.map((r) =>
+            r.id === reminder.id
+              ? {
+                  ...r,
+                  syncedToGoogle: true,
+                  googleEventId: res.googleEventId,
+                  googleCalendarId: res.calendarId,
+                  googleEtag: res.googleEtag,
+                  googleUpdatedAt: res.googleUpdatedAt,
+                  lastSyncedAt: syncedAt,
+                }
+              : r
+          ),
+          tasks: prev.tasks.map((t) =>
+            t.scheduledEventId === reminder.id
+              ? {
+                  ...t,
+                  googleEventId: res.googleEventId,
+                  googleCalendarId: res.calendarId,
+                  googleEtag: res.googleEtag,
+                  googleUpdatedAt: res.googleUpdatedAt,
+                  lastSyncedAt: syncedAt,
+                }
+              : t
+          ),
+        }));
+      })
+      .catch((err) => {
+        handleGoogleSyncFailure(err, {
+          kind: 'upsert',
+          reminderId: reminder.id,
+          googleEventId: reminder.googleEventId,
+          calendarId: targetCalId,
+          reminder,
+        });
+      });
+  };
+
   const addCalendarReminder: CadenceContextValue['addCalendarReminder'] = (
     input
   ) => {
     if (!input.title.trim()) return '';
     const id = makeId('cal');
+    const resolvedZone = input.zone ?? reminderCategoryToZone(input.category);
+    const targetCalId = getTargetCalendarIdForZone(
+      resolvedZone,
+      latestStateRef.current.googleCalendarConfig
+    );
     const newItem: CalendarReminder = {
       id,
       ...input,
-      zone: input.zone ?? reminderCategoryToZone(input.category),
+      zone: resolvedZone,
+      googleCalendarId: input.googleCalendarId ?? targetCalId,
       title: input.title.trim(),
     };
     setState((prev) => ({
       ...prev,
       calendarReminders: [...prev.calendarReminders, newItem],
     }));
-
-    const cfg = state.googleCalendarConfig;
-    if (
-      googleAccessToken &&
-      cfg?.autoPushWithNotification &&
-      input.notifyMethod !== 'none'
-    ) {
-      void pushEventToGoogleCalendar({
-        accessToken: googleAccessToken,
-        calendarId: cfg.calendarId || 'primary',
-        reminder: newItem,
-      })
-        .then(({ googleEventId }) => {
-          setState((prev) => ({
-            ...prev,
-            calendarReminders: prev.calendarReminders.map((r) =>
-              r.id === id ? { ...r, syncedToGoogle: true, googleEventId } : r
-            ),
-          }));
-        })
-        .catch(() => {
-          // Leave queued locally if offline or token expired
-        });
-    }
+    syncReminderToGoogleAsync(newItem);
     return id;
   };
 
@@ -3492,46 +3690,142 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   };
 
   const mergeFetchedEvents = (
-    fetched: Omit<CalendarReminder, 'id'>[],
-    sourceLabel: string
-  ): { imported: number; updated: number } => {
+    fetched: FetchedGoogleCalendarItem[],
+    sourceLabel: string,
+    deletedGoogleIds: string[] = [],
+    nextSyncTokenByCal?: Record<string, string>
+  ): { imported: number; updated: number; deleted: number } => {
     let imported = 0;
     let updated = 0;
+    let deleted = 0;
+    let conflictFoundTitle: string | null = null;
+    const deletedSet = new Set(deletedGoogleIds);
+
     setState((prev) => {
-      const nextList = [...prev.calendarReminders];
+      let nextList = [...prev.calendarReminders];
+      let nextTasks = [...prev.tasks];
+
+      // 1. Handle remote Google Calendar deletions cleanly
+      if (deletedSet.size > 0) {
+        const removedLocalIds = new Set(
+          nextList
+            .filter((r) => r.googleEventId && deletedSet.has(r.googleEventId))
+            .map((r) => r.id)
+        );
+        if (removedLocalIds.size > 0) {
+          deleted = removedLocalIds.size;
+          nextList = nextList.filter((r) => !removedLocalIds.has(r.id));
+          nextTasks = nextTasks.map((t) =>
+            t.scheduledEventId && removedLocalIds.has(t.scheduledEventId)
+              ? {
+                  ...t,
+                  scheduledEventId: undefined,
+                  scheduledSlot: undefined,
+                  googleEventId: undefined,
+                  googleEtag: undefined,
+                }
+              : t
+          );
+        }
+      }
+
+      // 2. Apply creates/updates with etag loop prevention & timestamp conflict resolution
       for (const item of fetched) {
         const matchIdx = nextList.findIndex(
           (existing) =>
+            (item.veeosId && existing.id === item.veeosId) ||
             (item.googleEventId && existing.googleEventId === item.googleEventId) ||
             (existing.title.toLowerCase() === item.title.toLowerCase() &&
               existing.date === item.date &&
               existing.time === item.time)
         );
         if (matchIdx >= 0) {
-          nextList[matchIdx] = {
-            ...nextList[matchIdx],
+          const existing = nextList[matchIdx];
+          // Ignore echo from our own outbound API write when etag matches
+          if (
+            item.isLifeWorkOsEcho &&
+            item.googleEtag &&
+            existing.googleEtag === item.googleEtag
+          ) {
+            continue;
+          }
+          // Conflict check: if local had pending unsynced edits AND remote was edited more recently
+          if (
+            !existing.syncedToGoogle &&
+            existing.lastSyncedAt &&
+            item.googleUpdatedAt &&
+            Date.parse(item.googleUpdatedAt) > Date.parse(existing.lastSyncedAt)
+          ) {
+            conflictFoundTitle = item.title;
+          }
+          const mergedReminder: CalendarReminder = {
+            ...existing,
             ...item,
-            id: nextList[matchIdx].id,
+            id: existing.id,
+            zone: existing.zone ?? item.zone,
+            projectTag: existing.projectTag ?? item.projectTag,
+            category: existing.category ?? item.category,
           };
+          nextList[matchIdx] = mergedReminder;
           updated += 1;
+
+          // Propagate Google Calendar drag/reschedule/rename back into linked Task
+          nextTasks = nextTasks.map((t) =>
+            t.scheduledEventId === existing.id ||
+            (item.googleEventId && t.googleEventId === item.googleEventId)
+              ? {
+                  ...t,
+                  title: item.isLifeWorkOsEcho ? t.title : mergedReminder.title,
+                  dueDate: mergedReminder.date,
+                  googleEventId: mergedReminder.googleEventId,
+                  googleCalendarId: mergedReminder.googleCalendarId,
+                  googleEtag: mergedReminder.googleEtag,
+                  googleUpdatedAt: mergedReminder.googleUpdatedAt,
+                  lastSyncedAt: mergedReminder.lastSyncedAt,
+                  scheduledSlot: {
+                    date: mergedReminder.date,
+                    time: mergedReminder.time,
+                    endTime:
+                      mergedReminder.endTime ??
+                      t.scheduledSlot?.endTime ??
+                      mergedReminder.time,
+                  },
+                }
+              : t
+          );
         } else {
-          nextList.push({ id: makeId('cal'), ...item });
+          const cleanItem: FetchedGoogleCalendarItem = { ...item };
+          delete cleanItem.isLifeWorkOsEcho;
+          delete cleanItem.veeosId;
+          nextList.push({ id: makeId('cal'), ...cleanItem });
           imported += 1;
         }
       }
+
       const nowTime = new Date().toLocaleTimeString([], {
         hour: '2-digit',
         minute: '2-digit',
       });
+      const prevSyncMap = prev.googleCalendarConfig?.syncTokensByCalendar ?? {};
+      const mergedSyncMap = nextSyncTokenByCal
+        ? { ...prevSyncMap, ...nextSyncTokenByCal }
+        : prevSyncMap;
+      const primaryToken =
+        mergedSyncMap[prev.googleCalendarConfig?.calendarId || 'primary'] ??
+        prev.googleCalendarConfig?.syncToken;
+
       return {
         ...prev,
         calendarReminders: nextList,
+        tasks: nextTasks,
         googleCalendarConfig: {
           calendarId: 'primary',
           autoPushWithNotification: true,
           defaultNotifyMinutes: 15,
           defaultNotifyMethod: 'popup',
           ...(prev.googleCalendarConfig ?? {}),
+          syncToken: primaryToken,
+          syncTokensByCalendar: mergedSyncMap,
           lastFetchedAt: new Date().toISOString(),
         },
         integrations: prev.integrations.map((intg) =>
@@ -3545,7 +3839,15 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         ),
       };
     });
-    return { imported, updated };
+
+    if (conflictFoundTitle) {
+      registerUndo(
+        `Calendar sync resolved conflict on "${conflictFoundTitle}" (latest edit kept)`,
+        () => {}
+      );
+    }
+
+    return { imported, updated, deleted };
   };
 
   const connectGoogleCalendarOAuth = async (): Promise<{
@@ -3581,6 +3883,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         setGoogleAccessToken(exchanged.accessToken, exchanged.expiresInSec);
         syncIntegration('int-gcal', 'Google OAuth Connected (Permanent)');
         void syncLocalFilesToDrive(exchanged.accessToken);
+        void flushPendingCalendarSync();
         return { ok: true };
       }
 
@@ -3588,6 +3891,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
       setGoogleAccessToken(res.accessToken, res.expiresInSec);
       syncIntegration('int-gcal', 'Google OAuth Connected');
       void syncLocalFilesToDrive(res.accessToken);
+      void flushPendingCalendarSync();
       return { ok: true };
     } catch (err) {
       return {
@@ -3597,20 +3901,157 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const flushPendingCalendarSync = async (): Promise<{
+    ok: boolean;
+    flushed: number;
+  }> => {
+    if (!googleAccessToken) return { ok: false, flushed: 0 };
+    const queue = latestStateRef.current.pendingCalendarSyncQueue ?? [];
+    if (queue.length === 0) return { ok: true, flushed: 0 };
+    let flushed = 0;
+    const doneIds = new Set<string>();
+    for (const op of queue) {
+      try {
+        if (op.kind === 'delete' && op.googleEventId) {
+          await deleteEventFromGoogleCalendar({
+            accessToken: googleAccessToken,
+            calendarId: op.calendarId,
+            googleEventId: op.googleEventId,
+          });
+          doneIds.add(op.id);
+          flushed += 1;
+        } else if (op.kind === 'upsert' && op.reminder) {
+          const liveReminder =
+            latestStateRef.current.calendarReminders.find(
+              (r) => r.id === op.reminderId
+            ) ?? op.reminder;
+          const res = await pushEventToGoogleCalendar({
+            accessToken: googleAccessToken,
+            calendarId: op.calendarId,
+            reminder: liveReminder,
+          });
+          const syncedAt = new Date().toISOString();
+          setState((prev) => ({
+            ...prev,
+            calendarReminders: prev.calendarReminders.map((r) =>
+              r.id === liveReminder.id
+                ? {
+                    ...r,
+                    syncedToGoogle: true,
+                    googleEventId: res.googleEventId,
+                    googleCalendarId: res.calendarId,
+                    googleEtag: res.googleEtag,
+                    googleUpdatedAt: res.googleUpdatedAt,
+                    lastSyncedAt: syncedAt,
+                  }
+                : r
+            ),
+          }));
+          doneIds.add(op.id);
+          flushed += 1;
+        } else {
+          doneIds.add(op.id);
+        }
+      } catch (err) {
+        if (err instanceof GoogleCalendarApiError && err.status === 401) {
+          setCalendarNeedsReconnect(true);
+          break;
+        }
+      }
+    }
+    if (doneIds.size > 0) {
+      setState((prev) => ({
+        ...prev,
+        pendingCalendarSyncQueue: (prev.pendingCalendarSyncQueue ?? []).filter(
+          (item) => !doneIds.has(item.id)
+        ),
+      }));
+    }
+    return { ok: true, flushed };
+  };
+
+  const registerCalendarPushWatch = async (
+    webhookUrl: string
+  ): Promise<{ ok: boolean; resourceId?: string; error?: string }> => {
+    if (!googleAccessToken) {
+      return { ok: false, error: 'Connect Google Calendar first.' };
+    }
+    const cleanUrl = webhookUrl.trim();
+    if (!cleanUrl.startsWith('https://')) {
+      return {
+        ok: false,
+        error: 'Google Calendar push notifications require an HTTPS webhook URL.',
+      };
+    }
+    try {
+      const channelId = makeId('veeos-watch');
+      const calId = state.googleCalendarConfig?.calendarId || 'primary';
+      const res = await registerGoogleCalendarWatch({
+        accessToken: googleAccessToken,
+        calendarId: calId,
+        webhookUrl: cleanUrl,
+        channelId,
+      });
+      updateGoogleCalendarConfig({
+        webhookUrl: cleanUrl,
+        watchChannelId: channelId,
+        watchResourceId: res.resourceId,
+        watchExpiration: res.expiration,
+      });
+      return { ok: true, resourceId: res.resourceId };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Watch registration failed.',
+      };
+    }
+  };
+
   const fetchGoogleCalendarNow: CadenceContextValue['fetchGoogleCalendarNow'] =
     async (opts) => {
-      const cfg = state.googleCalendarConfig;
+      const cfg = latestStateRef.current.googleCalendarConfig;
       if (googleAccessToken) {
         try {
-          const items = await fetchGoogleCalendarEvents({
-            accessToken: googleAccessToken,
-            calendarId: cfg?.calendarId || 'primary',
-            timeMinIso: opts?.timeMinIso,
-            timeMaxIso: opts?.timeMaxIso,
-          });
-          const counts = mergeFetchedEvents(items, 'Fetched Google Calendar');
-          return { ok: true, ...counts };
+          await flushPendingCalendarSync();
+          const primaryCal = (cfg?.calendarId || 'primary').trim() || 'primary';
+          const mappedCals = Object.values(cfg?.workspaceCalendarMap ?? {}).filter(
+            (v): v is string => Boolean(v && v.trim())
+          );
+          const uniqueCals = Array.from(new Set([primaryCal, ...mappedCals]));
+          const allEvents: FetchedGoogleCalendarItem[] = [];
+          const allDeleted: string[] = [];
+          const nextTokens: Record<string, string> = {};
+
+          for (const calId of uniqueCals) {
+            const existingSyncToken =
+              cfg?.syncTokensByCalendar?.[calId] ??
+              (calId === primaryCal ? cfg?.syncToken : undefined);
+            const res = await fetchGoogleCalendarEventsIncremental({
+              accessToken: googleAccessToken,
+              calendarId: calId,
+              syncToken: opts?.timeMinIso ? undefined : existingSyncToken,
+              timeMinIso: opts?.timeMinIso,
+              timeMaxIso: opts?.timeMaxIso,
+            });
+            allEvents.push(...res.events);
+            allDeleted.push(...res.deletedGoogleIds);
+            if (res.nextSyncToken) {
+              nextTokens[calId] = res.nextSyncToken;
+            }
+          }
+
+          setCalendarNeedsReconnect(false);
+          const counts = mergeFetchedEvents(
+            allEvents,
+            'Synced Google Calendar',
+            allDeleted,
+            nextTokens
+          );
+          return { ok: true, imported: counts.imported, updated: counts.updated };
         } catch (err) {
+          if (err instanceof GoogleCalendarApiError && err.status === 401) {
+            setCalendarNeedsReconnect(true);
+          }
           return {
             ok: false,
             imported: 0,
@@ -3939,26 +4380,56 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     state.partnerMode,
   ]);
 
+  const fetchGcalRef = useRef(fetchGoogleCalendarNow);
+  fetchGcalRef.current = fetchGoogleCalendarNow;
+
+  // Incremental Google Calendar two-way sync on window focus / online / 60s cadence
+  useEffect(() => {
+    if (!googleAccessToken) return;
+    const runIncrementalSync = (force = false) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const now = Date.now();
+      if (!force && now - lastFocusSyncMsRef.current < 20_000) return;
+      lastFocusSyncMsRef.current = now;
+      void fetchGcalRef.current();
+    };
+    const onFocus = () => runIncrementalSync(false);
+    const onOnline = () => runIncrementalSync(true);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    const timer = window.setInterval(() => runIncrementalSync(true), 60_000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+      window.clearInterval(timer);
+    };
+  }, [googleAccessToken]);
+
   const updateCalendarReminder: CadenceContextValue['updateCalendarReminder'] = (
     id,
     patch
   ) => {
+    let updatedReminderSnapshot: CalendarReminder | undefined;
     setState((prev) => {
       let updatedReminder: CalendarReminder | undefined;
       const nextReminders = prev.calendarReminders.map((r) => {
         if (r.id !== id) return r;
-        updatedReminder = { ...r, ...patch };
+        updatedReminder = { ...r, ...patch, syncedToGoogle: false };
+        updatedReminderSnapshot = updatedReminder;
         return updatedReminder;
       });
       const nextTasks =
         updatedReminder &&
         (patch.date !== undefined ||
           patch.time !== undefined ||
-          patch.endTime !== undefined)
+          patch.endTime !== undefined ||
+          patch.title !== undefined)
           ? prev.tasks.map((t) =>
               t.scheduledEventId === id
                 ? {
                     ...t,
+                    ...(patch.title !== undefined ? { title: updatedReminder!.title } : {}),
+                    dueDate: updatedReminder!.date,
                     scheduledSlot: {
                       date: updatedReminder!.date,
                       time: updatedReminder!.time,
@@ -3977,6 +4448,13 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         tasks: nextTasks,
       };
     });
+
+    const resolvedUpdated =
+      updatedReminderSnapshot ??
+      latestStateRef.current.calendarReminders.find((r) => r.id === id);
+    if (resolvedUpdated) {
+      syncReminderToGoogleAsync(resolvedUpdated);
+    }
   };
 
   const toggleReminderGoogleSync = (id: string) => {
@@ -3989,15 +4467,53 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteCalendarReminder = (id: string) => {
+    const existing = latestStateRef.current.calendarReminders.find((r) => r.id === id);
+    const gId = existing?.googleEventId;
+    const cfg = latestStateRef.current.googleCalendarConfig;
+    const calId =
+      existing?.googleCalendarId ??
+      getTargetCalendarIdForZone(existing?.zone, cfg);
+
     setState((prev) => ({
       ...prev,
       calendarReminders: prev.calendarReminders.filter((r) => r.id !== id),
       tasks: prev.tasks.map((t) =>
         t.scheduledEventId === id
-          ? { ...t, scheduledEventId: undefined, scheduledSlot: undefined }
+          ? {
+              ...t,
+              scheduledEventId: undefined,
+              scheduledSlot: undefined,
+              googleEventId: undefined,
+            }
           : t
       ),
     }));
+
+    if (gId) {
+      if (!googleAccessToken) {
+        if (cfg?.oauthRefreshToken || cfg?.clientId) {
+          queueCalendarSyncOp({
+            kind: 'delete',
+            reminderId: id,
+            googleEventId: gId,
+            calendarId: calId,
+          });
+        }
+        return;
+      }
+      void deleteEventFromGoogleCalendar({
+        accessToken: googleAccessToken,
+        calendarId: calId,
+        googleEventId: gId,
+      }).catch((err) => {
+        handleGoogleSyncFailure(err, {
+          kind: 'delete',
+          reminderId: id,
+          googleEventId: gId,
+          calendarId: calId,
+        });
+      });
+    }
   };
 
   const syncIntegration = (id: string, accountLabel?: string) => {
@@ -5389,6 +5905,8 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         addUpcomingEvent,
         deleteUpcomingEvent,
         addTask,
+        parkTask,
+        unparkTask,
         updateTask,
         snoozeTask,
         unsnoozeTask,
@@ -5486,6 +6004,10 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         importIcsEventsText,
         pushReminderToGoogle,
         syncAllPendingNotificationsToGoogle,
+        calendarNeedsReconnect,
+        pendingCalendarSyncCount: (state.pendingCalendarSyncQueue ?? []).length,
+        flushPendingCalendarSync,
+        registerCalendarPushWatch,
         syncIntegration,
         disconnectIntegration,
         importGrowwHoldings,

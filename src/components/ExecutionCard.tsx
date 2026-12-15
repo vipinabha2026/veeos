@@ -1,6 +1,6 @@
 import { motion } from 'framer-motion';
 import { useState } from 'react';
-import type { ViewId, Zone } from '../types/cadence';
+import type { Project, ViewId, Zone } from '../types/cadence';
 import {
   COPILOT_ZONE_STYLES,
   type CopilotBadgeZone,
@@ -12,10 +12,17 @@ import { CheckIcon, ChevronRightIcon, UndoIcon } from './Icons';
 
 interface ExecutionCardProps {
   proposal: ExecutionProposal;
+  projects?: Project[];
+  googleCalendarConnected?: boolean;
   onUpdateDiffs: (proposalId: string, nextDiffs: ProposedDiffRow[]) => void;
   onApply: (proposalId: string) => void;
   onDismiss: (proposalId: string) => void;
   onUndo: (proposalId: string) => void;
+  onChangeRowProject?: (
+    proposalId: string,
+    diffId: string,
+    nextProjectId: string
+  ) => void;
   onJumpTo?: (view: ViewId) => void;
 }
 
@@ -44,10 +51,13 @@ function deriveProposedSummaryLabel(diff: ProposedDiffRow): string {
 
 export function ExecutionCard({
   proposal,
+  projects = [],
+  googleCalendarConnected = false,
   onUpdateDiffs,
   onApply,
   onDismiss,
   onUndo,
+  onChangeRowProject,
   onJumpTo,
 }: ExecutionCardProps) {
   const [isEditing, setIsEditing] = useState(false);
@@ -224,6 +234,31 @@ export function ExecutionCard({
                         <span className="truncate font-semibold text-[#0F172A]">
                           {row.itemTitle}
                         </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {row.projectBadge && (
+                          <span className="rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-medium text-[#334155]">
+                            {row.projectBadge}
+                          </span>
+                        )}
+                        {row.statusBadge && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              row.statusBadge === 'Parked'
+                                ? 'bg-[#F1F5F9] text-[#475569]'
+                                : row.statusBadge === 'Scheduled'
+                                  ? 'bg-[#EEF2FF] text-[#4F46E5]'
+                                  : 'bg-[#ECFDF5] text-[#059669]'
+                            }`}
+                          >
+                            {row.statusBadge}
+                          </span>
+                        )}
+                        {row.calendarSyncedBadge && (
+                          <span className="rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2 py-0.5 text-[10px] font-medium text-[#059669]">
+                            {googleCalendarConnected ? 'Synced' : 'Queued'}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -416,33 +451,89 @@ export function ExecutionCard({
 
         {/* 3. Executed Confirmation Bar (After Approval) */}
         {isApplied && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2.5 text-[12px] text-[#059669]">
-            <div className="flex min-w-0 items-center gap-1.5 font-medium">
-              <CheckIcon className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">
-                {proposal.appliedSummary ?? 'Changes applied to VeeOS state.'}
-              </span>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              {proposal.targetView && onJumpTo && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2.5 text-[12px] text-[#059669]">
+              <div className="flex min-w-0 items-center gap-1.5 font-medium">
+                <CheckIcon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {proposal.appliedSummary ?? 'Changes applied to VeeOS state.'}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {proposal.targetView && onJumpTo && (
+                  <button
+                    type="button"
+                    onClick={() => onJumpTo(proposal.targetView!)}
+                    className="inline-flex items-center gap-0.5 rounded-md bg-white px-2 py-1 text-[11px] font-semibold text-[#065F46] ring-1 ring-[#A7F3D0] hover:bg-[#F0FDF4]"
+                  >
+                    <span>Open</span>
+                    <ChevronRightIcon className="h-3 w-3" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => onJumpTo(proposal.targetView!)}
-                  className="inline-flex items-center gap-0.5 rounded-md bg-white px-2 py-1 text-[11px] font-semibold text-[#065F46] ring-1 ring-[#A7F3D0] hover:bg-[#F0FDF4]"
+                  onClick={() => onUndo(proposal.id)}
+                  className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] ring-1 ring-[#CBD5E1] transition-colors hover:bg-[#F8FAFC]"
                 >
-                  <span>Open</span>
-                  <ChevronRightIcon className="h-3 w-3" />
+                  <UndoIcon className="h-3 w-3" />
+                  <span>Undo</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onUndo(proposal.id)}
-                className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] ring-1 ring-[#CBD5E1] transition-colors hover:bg-[#F8FAFC]"
-              >
-                <UndoIcon className="h-3 w-3" />
-                <span>Undo</span>
-              </button>
+              </div>
             </div>
+
+            {onChangeRowProject &&
+              projects.length > 0 &&
+              proposal.diffs.some((d) => d.createdTaskId || d.projectId) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px]">
+                  {proposal.diffs
+                    .filter((d) => d.createdTaskId || d.projectId)
+                    .map((d) => (
+                      <div
+                        key={`rec-${d.id}`}
+                        className="flex flex-wrap items-center justify-between gap-2 w-full"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="rounded-full bg-white border border-[#E2E8F0] px-2 py-0.5 font-semibold text-[#0F172A]">
+                            {d.projectBadge ?? d.zone}
+                          </span>
+                          {d.statusBadge && (
+                            <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 font-medium text-[#4F46E5]">
+                              {d.statusBadge}
+                            </span>
+                          )}
+                          {d.calendarSyncedBadge && (
+                            <span className="rounded-full bg-[#ECFDF5] px-2 py-0.5 font-medium text-[#059669]">
+                              {googleCalendarConnected ? 'Synced' : 'Local / Queued'}
+                            </span>
+                          )}
+                        </div>
+                        {d.createdTaskId && (
+                          <label className="inline-flex items-center gap-1 text-[#64748B]">
+                            <span>Change Project:</span>
+                            <select
+                              aria-label="Change Project"
+                              value={d.projectId ?? ''}
+                              onChange={(e) =>
+                                onChangeRowProject(
+                                  proposal.id,
+                                  d.id,
+                                  e.target.value
+                                )
+                              }
+                              className="rounded-md border border-[#CBD5E1] bg-white px-2 py-0.5 text-[11px] font-medium text-[#0F172A] focus:border-[#4F46E5] focus:outline-none"
+                            >
+                              {projects.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} ({p.status})
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                      </div>
+                    ))}
+                </div>
+              )}
           </div>
         )}
 

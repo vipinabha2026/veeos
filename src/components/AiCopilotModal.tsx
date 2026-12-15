@@ -6,6 +6,7 @@ import {
   type AssetClass,
   type CalendarReminder,
   type NoteScope,
+  type Project,
   type ViewId,
   type WishlistItem,
   type Zone,
@@ -47,9 +48,11 @@ import {
   type CopilotHighlightItem,
 } from '../utils/parseCopilotResponse';
 import {
+  resolveProjectEntity,
   resolveProjectZone,
   zoneToAppMode,
   zoneToDefaultNoteScope,
+  zoneToDefaultPillar,
   zoneToDefaultReminderCategory,
 } from '../utils/zoneFirewall';
 import { MODE_ALLOWED_VIEWS } from './TopHeader';
@@ -134,11 +137,17 @@ export function AiCopilotModal({
     toggleRecoveryMode,
     restoreStateSnapshot,
     addTask,
+    parkTask,
+    unparkTask,
     updateTask,
     toggleTask,
     deleteTask,
     permanentlyDeleteTask,
     snoozeTask,
+    addProject,
+    updateProjectStatus,
+    scheduleTaskToSlot,
+    googleAccessToken,
     logFocusTime,
     toggleHabit,
     addHabit,
@@ -284,6 +293,42 @@ export function AiCopilotModal({
     );
   };
 
+  const resolveActionProject = (
+    act: CopilotAction,
+    fallbackZone: Zone
+  ): { project: Project | null; unresolvedName: string | null } => {
+    if (act.projectId) {
+      const byId = state.projects.find((p) => p.id === act.projectId);
+      if (byId) return { project: byId, unresolvedName: null };
+    }
+    const hint = (act.projectTag || act.projectName || '').trim();
+    if (hint) {
+      const res = resolveProjectEntity(hint, state.projects);
+      if (res.matched) return { project: res.matched, unresolvedName: null };
+      return { project: null, unresolvedName: hint };
+    }
+    if (act.title) {
+      const titleRes = resolveProjectEntity(act.title, state.projects);
+      if (titleRes.matched) {
+        return { project: titleRes.matched, unresolvedName: null };
+      }
+    }
+    const fallbackProj =
+      state.projects.find(
+        (p) => resolveProjectZone(p) === fallbackZone && p.status === 'Active'
+      ) ??
+      state.projects.find((p) => resolveProjectZone(p) === fallbackZone) ??
+      state.projects[0] ??
+      null;
+    return { project: fallbackProj, unresolvedName: null };
+  };
+
+  const formatProjectBadge = (proj: Project | null, fallbackZone: Zone) => {
+    if (!proj) return fallbackZone;
+    const pz = resolveProjectZone(proj);
+    return pz === 'Projects' ? `Projects > ${proj.name}` : `${pz} > ${proj.name}`;
+  };
+
   // Build ExecutionProposal from CopilotAction[] WITHOUT mutating state yet
   const buildProposalFromActions = (
     title: string,
@@ -402,19 +447,147 @@ export function AiCopilotModal({
         };
       }
 
+      if (kind === 'PARK_TASK') {
+        const count = act.taskIds?.length ?? (act.taskId ? 1 : 0);
+        const targetTask = act.taskId
+          ? state.tasks.find((t) => t.id === act.taskId)
+          : undefined;
+        const proj = targetTask
+          ? state.projects.find((p) => p.id === targetTask.projectId) ?? null
+          : null;
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: act.title ?? targetTask?.title ?? `Park ${count} task(s)`,
+          currentValue: act.diffFrom ?? (count > 1 ? `${count} open tasks` : 'Active / Todo'),
+          proposedValue:
+            act.diffTo ??
+            (count > 1
+              ? `Move ${count} task(s) to Parked & clear calendar slots`
+              : 'Move to Parked & clear slot'),
+          projectId: proj?.id,
+          projectBadge: proj ? formatProjectBadge(proj, resolveProjectZone(proj)) : undefined,
+          statusBadge: 'Parked' as const,
+          action: { ...act, type: 'PARK_TASK' },
+        };
+      }
+
+      if (kind === 'UNPARK_SCHEDULE_TASK') {
+        const date = act.date ?? today;
+        const startT = act.startTime ?? act.time ?? '10:00';
+        const dur = act.durationMinutes ?? 45;
+        const endT =
+          act.endTime ??
+          minutesToHHMM((parseTimeToMinutes(startT) ?? 600) + dur);
+        const targetTask = act.taskId
+          ? state.tasks.find((t) => t.id === act.taskId)
+          : undefined;
+        const proj = targetTask
+          ? state.projects.find((p) => p.id === targetTask.projectId) ?? null
+          : null;
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: act.title ?? targetTask?.title ?? 'Unpark & Schedule Task',
+          currentValue: act.diffFrom ?? 'Parked',
+          proposedValue:
+            act.diffTo ?? `${date} · ${formatTimeRange12h(startT, endT)} (${dur}m)`,
+          projectId: proj?.id,
+          projectBadge: proj ? formatProjectBadge(proj, resolveProjectZone(proj)) : undefined,
+          statusBadge: 'Scheduled' as const,
+          calendarSyncedBadge: true,
+          action: {
+            ...act,
+            type: 'UNPARK_SCHEDULE_TASK',
+            date,
+            time: startT,
+            startTime: startT,
+            endTime: endT,
+            durationMinutes: dur,
+          },
+        };
+      }
+
+      if (kind === 'PARK_PROJECT') {
+        const { project } = resolveActionProject(act, 'Projects');
+        const nextStatus = act.projectStatus ?? 'Parked';
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: project ? toBadgeZone(resolveProjectZone(project)) : 'Projects',
+          itemTitle: project?.name ?? act.projectName ?? act.title ?? 'Project',
+          currentValue: project?.status ?? 'Active',
+          proposedValue: `Project status → ${nextStatus}`,
+          projectId: project?.id,
+          projectBadge: project ? formatProjectBadge(project, 'Projects') : undefined,
+          statusBadge: nextStatus === 'Parked' ? ('Parked' as const) : ('Todo' as const),
+          action: {
+            ...act,
+            type: 'PARK_PROJECT',
+            projectId: project?.id ?? act.projectId,
+            projectStatus: nextStatus,
+          },
+        };
+      }
+
+      if (kind === 'CREATE_PROJECT_AND_TASK') {
+        const projName = act.projectName ?? act.projectTag ?? 'New Project';
+        const dur = act.durationMinutes ?? 30;
+        const isParked = act.taskStatus === 'Parked';
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: 'Projects',
+          itemTitle: act.title ?? 'New Task',
+          currentValue: `New project "${projName}"`,
+          proposedValue: `Create "${projName}" + ${isParked ? 'Park' : 'Add'} task (${dur}m)`,
+          projectBadge: `Projects > ${projName}`,
+          statusBadge: isParked ? ('Parked' as const) : ('Todo' as const),
+          action: { ...act, type: 'CREATE_PROJECT_AND_TASK', projectName: projName },
+        };
+      }
+
       if (
         kind === 'add_task' ||
         kind === 'createTask' ||
         kind === 'CREATE_TASK'
       ) {
         const dur = act.durationMinutes ?? 30;
+        const targetZone: Zone =
+          zone === 'Finances' ? 'Personal' : zone;
+        const { project: matchedProj, unresolvedName } = resolveActionProject(
+          act,
+          targetZone
+        );
+        const effectiveZone: Zone = matchedProj
+          ? resolveProjectZone(matchedProj)
+          : targetZone;
+        const isParked = act.taskStatus === 'Parked';
+        const hasSlot = !isParked && Boolean(act.date && (act.time || act.startTime));
+        const destLabel = unresolvedName
+          ? `${effectiveZone} > ${unresolvedName}`
+          : formatProjectBadge(matchedProj, effectiveZone);
         return {
           id: makeCopilotId(`diff-${idx}`),
-          zone,
+          zone: toBadgeZone(effectiveZone),
           itemTitle: act.title ?? 'New Task',
           currentValue: act.diffFrom ?? 'Not in task queue',
-          proposedValue: act.diffTo ?? `Create task · ${dur}m (${zone})`,
-          action: { ...act, type: 'CREATE_TASK', zone: zone === 'Finances' ? 'Personal' : zone },
+          proposedValue:
+            act.diffTo ??
+            `${isParked ? 'Park task' : hasSlot ? `Schedule ${act.date} ${formatTime12h(act.startTime || act.time!)}` : 'Create task'} · ${dur}m (${destLabel})`,
+          projectId: matchedProj?.id,
+          projectBadge: destLabel,
+          statusBadge: isParked
+            ? ('Parked' as const)
+            : hasSlot
+              ? ('Scheduled' as const)
+              : ('Todo' as const),
+          calendarSyncedBadge: hasSlot,
+          action: {
+            ...act,
+            type: 'CREATE_TASK',
+            zone: effectiveZone,
+            projectId: matchedProj?.id ?? act.projectId,
+            projectTag: matchedProj?.name ?? act.projectTag,
+          },
         };
       }
 
@@ -432,6 +605,9 @@ export function AiCopilotModal({
           currentValue: act.diffFrom ?? 'Unscheduled',
           proposedValue:
             act.diffTo ?? `${date} · ${formatTimeRange12h(startT, endT)} (${dur}m)`,
+          projectBadge: act.projectTag ? `${zone} > ${act.projectTag}` : undefined,
+          statusBadge: 'Scheduled' as const,
+          calendarSyncedBadge: true,
           action: {
             ...act,
             type: 'CREATE_EVENT',
@@ -555,16 +731,16 @@ export function AiCopilotModal({
         };
       }
 
-      if (kind === 'add_transaction') {
+      if (kind === 'add_transaction' || kind === 'LOG_EXPENSE') {
         const amt = act.amount ?? 500;
         const txType = act.txType ?? 'Expense';
         return {
           id: makeCopilotId(`diff-${idx}`),
           zone: 'Finances',
-          itemTitle: act.title ?? 'Cashflow Entry',
+          itemTitle: act.title ?? act.category ?? 'Cashflow Entry',
           currentValue: 'Not logged',
-          proposedValue: `${txType === 'Income' ? '+' : '-'}${formatMoney(amt, state.currency)} (${act.bucket ?? 'Personal'})`,
-          action: { ...act, amount: amt, txType },
+          proposedValue: `${txType === 'Income' ? '+' : '-'}${formatMoney(amt, state.currency)} · ${act.category ?? act.bucket ?? 'Personal'}`,
+          action: { ...act, type: 'add_transaction', amount: amt, txType },
         };
       }
 
@@ -660,17 +836,94 @@ export function AiCopilotModal({
   };
 
   // Actually execute approved CopilotActions on Cadence state
-  const commitProposalActions = (actions: CopilotAction[]): string => {
+  const commitProposalActions = (
+    actions: CopilotAction[]
+  ): {
+    summary: string;
+    createdTaskByIndex: Record<number, { taskId: string; projectId: string; projectBadge: string }>;
+  } => {
     const today = new Date().toISOString().slice(0, 10);
     const defaultProjId =
       state.projects.find((p) => p.status === 'Active')?.id ??
       state.projects[0]?.id ??
       '';
     const summaries: string[] = [];
+    const createdTaskByIndex: Record<
+      number,
+      { taskId: string; projectId: string; projectBadge: string }
+    > = {};
 
-    actions.forEach((act) => {
+    actions.forEach((act, actionIdx) => {
       const kind = act.actionType || act.type;
-      if (kind === 'ADD_SPACE_ITEMS') {
+      if (kind === 'PARK_PROJECT') {
+        const { project } = resolveActionProject(act, 'Projects');
+        const targetId = project?.id ?? act.projectId;
+        if (targetId) {
+          const nextStatus = act.projectStatus ?? 'Parked';
+          updateProjectStatus(targetId, nextStatus);
+          summaries.push(
+            `${project?.name ?? 'Project'} marked ${nextStatus}`
+          );
+        }
+      } else if (kind === 'PARK_TASK') {
+        const ids = act.taskIds?.length
+          ? act.taskIds
+          : act.taskId
+            ? [act.taskId]
+            : [];
+        ids.forEach((id) => parkTask(id));
+        if (ids.length > 0) {
+          summaries.push(
+            ids.length === 1
+              ? `Parked "${act.title ?? 'task'}"`
+              : `Parked ${ids.length} task(s)`
+          );
+        }
+      } else if (kind === 'UNPARK_SCHEDULE_TASK' && act.taskId) {
+        const targetDate = act.date ?? today;
+        const startT = act.startTime ?? act.time ?? '10:00';
+        const dur = act.durationMinutes ?? 45;
+        const endT =
+          act.endTime ??
+          minutesToHHMM((parseTimeToMinutes(startT) ?? 600) + dur);
+        unparkTask(act.taskId, {
+          date: targetDate,
+          time: startT,
+          endTime: endT,
+        });
+        summaries.push(
+          `Unparked & scheduled "${act.title ?? 'task'}" (${targetDate} ${formatTime12h(startT)})`
+        );
+      } else if (kind === 'CREATE_PROJECT_AND_TASK' && act.projectName) {
+        const targetZone: Zone = act.zone ?? 'Projects';
+        const newProjId = addProject({
+          name: act.projectName,
+          pillar: zoneToDefaultPillar(targetZone),
+          status: 'Active',
+          slot: 'Open Focus Time',
+          nextMilestone: act.title || 'Kickoff task',
+          isStartup: targetZone === 'Projects',
+        });
+        const newTaskId = addTask({
+          title: act.title || `Initial task for ${act.projectName}`,
+          projectId: newProjId,
+          zone: targetZone,
+          projectTag: act.projectName,
+          energyRequired: act.energyRequired,
+          energy: act.energy ?? 'Low Admin',
+          durationMinutes: act.durationMinutes ?? 30,
+          status: act.taskStatus ?? 'Todo',
+          dueDate: act.taskStatus === 'Parked' ? undefined : act.date,
+        });
+        createdTaskByIndex[actionIdx] = {
+          taskId: newTaskId,
+          projectId: newProjId,
+          projectBadge: `${targetZone} > ${act.projectName}`,
+        };
+        summaries.push(
+          `Created project "${act.projectName}" + ${act.taskStatus === 'Parked' ? 'parked' : 'added'} "${act.title}"`
+        );
+      } else if (kind === 'ADD_SPACE_ITEMS') {
         const spaceObj = resolveSpaceByName(act.targetSpace);
         if (spaceObj) {
           const rawItems =
@@ -724,32 +977,48 @@ export function AiCopilotModal({
           kind === 'CREATE_TASK') &&
         act.title
       ) {
-        const inferredZone: Zone =
+        const fallbackZone: Zone =
           act.zone ??
           (() => {
             const p = state.projects.find((pr) => pr.id === act.projectId);
             return p ? resolveProjectZone(p) : state.activeZone;
           })();
-        const validProj = state.projects.some((p) => p.id === act.projectId)
-          ? (act.projectId as string)
-          : state.projects.find(
-              (p) =>
-                resolveProjectZone(p) === inferredZone && p.status === 'Active'
-            )?.id ?? defaultProjId;
-        addTask({
+        const { project: resolvedProj } = resolveActionProject(act, fallbackZone);
+        const inferredZone: Zone = resolvedProj
+          ? resolveProjectZone(resolvedProj)
+          : fallbackZone;
+        const validProj = resolvedProj?.id ?? defaultProjId;
+        const resolvedTag = resolvedProj?.name ?? act.projectTag;
+        const isParked = act.taskStatus === 'Parked';
+        const newTaskId = addTask({
           title: act.title,
           projectId: validProj,
           zone: inferredZone,
-          projectTag: act.projectTag,
+          projectTag: resolvedTag,
           energyRequired: act.energyRequired,
           energy: act.energy ?? 'Low Admin',
           durationMinutes: act.durationMinutes ?? 30,
-          dueDate: act.date,
+          status: isParked ? 'Parked' : 'Todo',
+          dueDate: isParked ? undefined : act.date,
           recurrenceRule: act.recurrenceRule,
           recurrenceLabel: act.recurrenceLabel,
         });
+        if (!isParked && act.date && (act.time || act.startTime)) {
+          const st = act.startTime ?? act.time!;
+          const dur = act.durationMinutes ?? 30;
+          const et =
+            act.endTime ??
+            minutesToHHMM((parseTimeToMinutes(st) ?? 540) + dur);
+          scheduleTaskToSlot(newTaskId, act.date, st, et);
+        }
+        const badge = formatProjectBadge(resolvedProj, inferredZone);
+        createdTaskByIndex[actionIdx] = {
+          taskId: newTaskId,
+          projectId: validProj,
+          projectBadge: badge,
+        };
         summaries.push(
-          `Task "${act.title}" added (${inferredZone}${act.recurrenceRule ? ` · ${act.recurrenceRule}` : ''})`
+          `${isParked ? 'Parked' : 'Added'} "${act.title}" in ${badge}${act.recurrenceRule ? ` · ${act.recurrenceRule}` : ''}`
         );
       } else if (
         (kind === 'add_reminder' || kind === 'CREATE_EVENT') &&
@@ -930,11 +1199,12 @@ export function AiCopilotModal({
         summaries.push(`Saved note "${act.title}" to ${z}`);
       } else if (
         (kind === 'add_transaction' || kind === 'LOG_EXPENSE') &&
-        act.title
+        (act.title || act.category || typeof act.amount === 'number')
       ) {
         const amt = act.amount ?? 0;
+        const txTitle = act.title || act.category || 'Expense';
         addTransaction({
-          title: act.title,
+          title: txTitle,
           type: act.txType ?? 'Expense',
           bucket: act.bucket ?? 'Personal',
           category: act.category ?? 'General',
@@ -943,7 +1213,7 @@ export function AiCopilotModal({
           recurring: false,
         });
         summaries.push(
-          `Logged ${formatMoney(amt, state.currency)} for "${act.title}"`
+          `Logged ${formatMoney(amt, state.currency)} for "${txTitle}"`
         );
       } else if (
         kind === 'update_land_plot' &&
@@ -1020,7 +1290,10 @@ export function AiCopilotModal({
       }
     });
 
-    return summaries.join(' · ') || 'Changes applied.';
+    return {
+      summary: summaries.join(' · ') || 'Changes applied.',
+      createdTaskByIndex,
+    };
   };
 
   const handleApplyProposal = (proposalId: string) => {
@@ -1031,19 +1304,75 @@ export function AiCopilotModal({
 
     // Capture exact pre-mutation snapshot for bulletproof Undo
     const previousState = structuredClone(state);
-    const appliedSummary = commitProposalActions(
-      prop.diffs.map((d) => d.action)
-    );
+    const { summary: appliedSummary, createdTaskByIndex } =
+      commitProposalActions(prop.diffs.map((d) => d.action));
+
+    const nextDiffs = prop.diffs.map((d, idx) => {
+      const created = createdTaskByIndex[idx];
+      return created
+        ? {
+            ...d,
+            createdTaskId: created.taskId,
+            projectId: created.projectId,
+            projectBadge: created.projectBadge,
+          }
+        : d;
+    });
 
     setProposals((prev) => ({
       ...prev,
       [proposalId]: {
         ...prop,
+        diffs: nextDiffs,
         status: 'applied',
         appliedSummary,
         previousState,
       },
     }));
+  };
+
+  const handleChangeRowProject = (
+    proposalId: string,
+    diffId: string,
+    nextProjectId: string
+  ) => {
+    const targetProj = state.projects.find((p) => p.id === nextProjectId);
+    if (!targetProj) return;
+    const prop = proposals[proposalId];
+    if (!prop) return;
+    const row = prop.diffs.find((d) => d.id === diffId);
+    const nextZone = resolveProjectZone(targetProj);
+    const nextBadge = formatProjectBadge(targetProj, nextZone);
+
+    if (row?.createdTaskId) {
+      updateTask(row.createdTaskId, {
+        projectId: targetProj.id,
+        zone: nextZone,
+        projectTag: targetProj.name,
+      });
+    }
+
+    setProposals((prev) => {
+      const curr = prev[proposalId];
+      if (!curr) return prev;
+      return {
+        ...prev,
+        [proposalId]: {
+          ...curr,
+          appliedSummary: `Moved "${row?.itemTitle ?? 'task'}" to ${nextBadge}`,
+          diffs: curr.diffs.map((d) =>
+            d.id === diffId
+              ? {
+                  ...d,
+                  zone: toBadgeZone(nextZone),
+                  projectId: targetProj.id,
+                  projectBadge: nextBadge,
+                }
+              : d
+          ),
+        },
+      };
+    });
   };
 
   const handleUpdateProposalDiffs = (
@@ -1209,7 +1538,50 @@ export function AiCopilotModal({
             }
           : item
       );
-      resolvedSummary = commitProposalActions(patched);
+      resolvedSummary = commitProposalActions(patched).summary;
+    } else if (draft.log_type === 'project_resolution') {
+      const picked = values.projectId || '';
+      const taskTitle = draft.title || 'Follow-up focus item';
+      const taskStatus =
+        (draft.taskStatus as 'Todo' | 'Parked' | undefined) ?? 'Todo';
+      if (picked.startsWith('__create__:')) {
+        const newProjName = picked.replace('__create__:', '').trim();
+        const newProjId = addProject({
+          name: newProjName,
+          pillar: zoneToDefaultPillar(resolvedZone),
+          status: 'Active',
+          slot: 'Open Focus Time',
+          nextMilestone: taskTitle,
+          isStartup: resolvedZone === 'Projects',
+        });
+        addTask({
+          title: taskTitle,
+          projectId: newProjId,
+          zone: resolvedZone,
+          projectTag: newProjName,
+          energy: 'Low Admin',
+          durationMinutes: draft.durationMinutes ?? 30,
+          status: taskStatus,
+          dueDate: taskStatus === 'Parked' ? undefined : targetDate,
+        });
+        resolvedSummary = `Created "${newProjName}" & ${taskStatus === 'Parked' ? 'parked' : 'added'} "${taskTitle}" (${resolvedZone} > ${newProjName})`;
+      } else {
+        const proj = state.projects.find((p) => p.id === picked);
+        const pz = proj ? resolveProjectZone(proj) : resolvedZone;
+        if (proj) {
+          addTask({
+            title: taskTitle,
+            projectId: proj.id,
+            zone: pz,
+            projectTag: proj.name,
+            energy: 'Low Admin',
+            durationMinutes: draft.durationMinutes ?? 30,
+            status: taskStatus,
+            dueDate: taskStatus === 'Parked' ? undefined : targetDate,
+          });
+          resolvedSummary = `${taskStatus === 'Parked' ? 'Parked' : 'Added'} "${taskTitle}" → ${formatProjectBadge(proj, pz)}`;
+        }
+      }
     }
 
     setMessages((prev) =>
@@ -1512,7 +1884,9 @@ export function AiCopilotModal({
     const hasMultiSignals =
       splitClauses.length >= 2 &&
       splitClauses.filter((c) =>
-        /\b(spent|paid|log|remind|task|buy|pay|\d{2,})\b/i.test(c)
+        /\b(spent|paid|log|remind|task|park|schedule|book|buy|pay|\d{2,})\b/i.test(
+          c
+        )
       ).length >= 2;
     if (hasMultiSignals && !q.startsWith('/')) {
       const inferExpenseCategory = (txt: string): string | null => {
@@ -1534,11 +1908,19 @@ export function AiCopilotModal({
       let anyMissingCategory = false;
       splitClauses.forEach((clause) => {
         const cl = clause.toLowerCase();
+        const isParkClause = /\b(park|someday|later|backlog)\b/i.test(cl);
+        const isScheduleClause =
+          /\b(schedule|book|block|call|meeting)\b/i.test(cl) &&
+          /\b\d{1,2}(:\d{2})?\s*(am|pm)\b/i.test(cl);
         const isRemindOrTask =
+          isParkClause ||
+          isScheduleClause ||
           /\b(remind|todo|task)\b/i.test(cl) ||
           (/^\s*(?:to\s+)?pay\b/i.test(cl) && !/\d{2,}/.test(cl));
-        const amtMatch = clause.replace(/,/g, '').match(/\b(\d{2,6})\b/);
-        if (!isRemindOrTask && amtMatch) {
+        const amtMatch = !isRemindOrTask
+          ? clause.replace(/,/g, '').match(/\b(\d{2,6})\b/)
+          : null;
+        if (amtMatch) {
           const amt = Number(amtMatch[1]);
           const cat = inferExpenseCategory(clause);
           if (!cat) anyMissingCategory = true;
@@ -1556,19 +1938,72 @@ export function AiCopilotModal({
             amount: amt,
             date: today,
           });
+        } else if (isScheduleClause) {
+          const tMatch = clause.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+          let st = '16:00';
+          if (tMatch) {
+            let hr = Number(tMatch[1]);
+            const min = tMatch[2] ?? '00';
+            const mer = tMatch[3].toLowerCase();
+            if (mer === 'pm' && hr < 12) hr += 12;
+            if (mer === 'am' && hr === 12) hr = 0;
+            st = `${String(hr).padStart(2, '0')}:${min}`;
+          }
+          const evDate = cl.includes('tomorrow') ? tomorrow : today;
+          const cleanTitle =
+            clause
+              .replace(/^(schedule|book|block)\s+(a\s+)?/i, '')
+              .replace(/\b(at\s+)?\d{1,2}(:\d{2})?\s*(am|pm)\b/gi, '')
+              .replace(/\b(today|tomorrow)\b/gi, '')
+              .replace(/\s+/g, ' ')
+              .trim() || 'Scheduled Call';
+          const projRes = resolveProjectEntity(clause, state.projects);
+          const evZone = projRes.matched
+            ? resolveProjectZone(projRes.matched)
+            : classifyCaptureCrossZone(cleanTitle, state)?.zone ??
+              strictZone ??
+              'Work';
+          batchActions.push({
+            type: 'CREATE_EVENT',
+            title: cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1),
+            date: evDate,
+            time: st,
+            startTime: st,
+            endTime: minutesToHHMM((parseTimeToMinutes(st) ?? 960) + 30),
+            durationMinutes: 30,
+            zone: evZone,
+            projectTag: projRes.matched?.name,
+            category: zoneToDefaultReminderCategory(evZone),
+          });
         } else {
-          const cleanTaskTitle = clause
-            .replace(/^(remind me to|remind to|remind me|task:?|to)\s+/i, '')
-            .replace(/\b(today|tomorrow)\b/gi, '')
-            .trim();
-          const taskDate = cl.includes('tomorrow') ? tomorrow : today;
+          const projRes = resolveProjectEntity(clause, state.projects);
+          const cleanTaskTitle =
+            clause
+              .replace(
+                /^(remind me to|remind to|remind me|park\s+(?:an\s+idea\s+(?:for|in)|this\s+task|to|it)?|add\s+to\s+parked|task:?|to)\s+/i,
+                ''
+              )
+              .replace(/\b(today|tomorrow)\b/gi, '')
+              .replace(/\s+/g, ' ')
+              .trim() || 'Follow-up item';
+          const taskDate = isParkClause
+            ? undefined
+            : cl.includes('tomorrow')
+              ? tomorrow
+              : today;
           const classified = classifyCaptureCrossZone(cleanTaskTitle, state);
+          const taskZone = projRes.matched
+            ? resolveProjectZone(projRes.matched)
+            : classified?.zone ?? strictZone ?? 'Personal';
           batchActions.push({
             type: 'CREATE_TASK',
             title:
               cleanTaskTitle.charAt(0).toUpperCase() + cleanTaskTitle.slice(1),
             date: taskDate,
-            zone: classified?.zone ?? strictZone ?? 'Personal',
+            projectId: projRes.matched?.id,
+            projectTag: projRes.matched?.name ?? classified?.projectTag,
+            taskStatus: isParkClause ? 'Parked' : 'Todo',
+            zone: taskZone,
             durationMinutes: classified?.durationMinutes ?? 20,
             energy: 'Low Admin',
             energyRequired: 'Recovery',
@@ -2426,31 +2861,35 @@ export function AiCopilotModal({
       }
     }
 
+    // Ambiguous task match on reschedule/move without a specific time (shows exact Project badges!)
     if (
-      /\breschedule\b/i.test(q) &&
-      !/\d{1,2}(:\d{2})?\s*(am|pm)/i.test(q)
+      /\b(reschedule|move)\b/i.test(q) &&
+      !/\d{1,2}(:\d{2})?\s*(am|pm)/i.test(q) &&
+      !/\bunfinished\b/i.test(q)
     ) {
       const kw = raw
-        .replace(/^(please\s+)?reschedule\s+(the\s+)?/i, '')
+        .replace(/^(please\s+)?(reschedule|move)\s+(the\s+)?/i, '')
+        .replace(/\b(to\s+(today|tomorrow|friday|monday|next week))\b/gi, '')
         .replace(/\s+task$/i, '')
         .trim()
         .toLowerCase();
       const matchingTasks = state.tasks.filter(
         (t) =>
-          t.status === 'Todo' &&
+          (t.status === 'Todo' || t.status === 'Parked') &&
           kw.length >= 3 &&
           t.title.toLowerCase().includes(kw)
       );
       if (matchingTasks.length >= 2) {
+        const targetMoveDate = q.includes('tomorrow') ? tomorrow : today;
         return {
-          headline: 'Which Task Should I Reschedule?',
+          headline: 'Which Task Should I Update?',
           text: `Found ${matchingTasks.length} matching tasks for "${kw}". Pick the exact one:`,
           clarification: {
             type: 'clarification_prompt',
-            draft_summary: `Reschedule · ${matchingTasks.length} matches`,
+            draft_summary: `Move · ${matchingTasks.length} matches`,
             draft_data: {
               log_type: 'task_reschedule',
-              date: tomorrow,
+              date: targetMoveDate,
               candidateTasks: matchingTasks.map((t) => ({
                 id: t.id,
                 title: t.title,
@@ -2464,11 +2903,17 @@ export function AiCopilotModal({
                 label: 'Select matching task',
                 control: 'radio',
                 required: true,
-                options: matchingTasks.map((t) => ({
-                  value: t.id,
-                  label: t.title,
-                  meta: `${t.zone ?? state.activeZone}${t.dueDate ? ` · ${t.dueDate}` : ''}`,
-                })),
+                options: matchingTasks.map((t) => {
+                  const p = state.projects.find((pr) => pr.id === t.projectId);
+                  const badge = p
+                    ? `${resolveProjectZone(p)} > ${p.name}`
+                    : (t.zone ?? state.activeZone);
+                  return {
+                    value: t.id,
+                    label: t.title,
+                    meta: `${badge}${t.dueDate ? ` · ${t.dueDate}` : ''}`,
+                  };
+                }),
               },
             ],
           },
@@ -2544,6 +2989,219 @@ export function AiCopilotModal({
                 : 'amber',
           view: 'dashboard' as ViewId,
         })),
+      };
+    }
+
+    // 0P. Park / Unpark Lifecycle & Parking a Project ("lets parked this", "park all unfinished low-priority tasks", "unpark [task] and schedule...")
+    if (
+      /\bunpark\b/i.test(q)
+    ) {
+      const parkedList = state.tasks.filter((t) => t.status === 'Parked');
+      const kw = raw
+        .replace(/^(please\s+)?unpark\s+/i, '')
+        .replace(/\s+(and\s+schedule|for\s+tomorrow|at\s+\d.*).*$/i, '')
+        .trim()
+        .toLowerCase();
+      const matched = parkedList.find(
+        (t) => kw && t.title.toLowerCase().includes(kw)
+      ) ?? parkedList[0];
+      if (!matched) {
+        return {
+          headline: 'No Parked Tasks Found',
+          text: 'Your Parked backlog is currently empty.',
+        };
+      }
+      const timeMatchUnpark = raw.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i);
+      let startTime = '10:00';
+      if (timeMatchUnpark) {
+        let hr = Number(timeMatchUnpark[1]);
+        const min = timeMatchUnpark[2] ?? '00';
+        const mer = timeMatchUnpark[3].toLowerCase();
+        if (mer === 'pm' && hr < 12) hr += 12;
+        if (mer === 'am' && hr === 12) hr = 0;
+        startTime = `${String(hr).padStart(2, '0')}:${min}`;
+      }
+      const targetDate = q.includes('tomorrow') ? tomorrow : today;
+      const prop = buildProposalFromActions(
+        'Unpark & Schedule Task',
+        [
+          {
+            type: 'UNPARK_SCHEDULE_TASK',
+            taskId: matched.id,
+            title: matched.title,
+            date: targetDate,
+            time: startTime,
+            startTime,
+            durationMinutes: matched.durationMinutes ?? 45,
+            zone: matched.zone ?? 'Projects',
+            projectTag: matched.projectTag,
+          },
+        ],
+        'calendar'
+      );
+      return {
+        headline: 'Unpark & Schedule Ready',
+        text: `Ready to move "${matched.title}" from Parked → Scheduled (${targetDate} at ${formatTime12h(startTime)}) and sync to Google Calendar:`,
+        proposal: prop,
+      };
+    }
+
+    if (
+      /\b(park all|park unfinished|park low-priority)\b/i.test(q)
+    ) {
+      const lowPrioToday = state.tasks.filter(
+        (t) =>
+          t.status === 'Todo' &&
+          (!strictZone || (t.zone ?? state.activeZone) === strictZone) &&
+          (t.priority === 'Low' || t.priority === 'Medium' || !t.priority)
+      );
+      if (lowPrioToday.length === 0) {
+        return {
+          headline: 'Nothing to Park',
+          text: 'No open low/medium-priority tasks found in Today’s queue.',
+        };
+      }
+      const prop = buildProposalFromActions(
+        `Park ${lowPrioToday.length} Low-Priority Task(s)`,
+        [
+          {
+            type: 'PARK_TASK',
+            title: `Park ${lowPrioToday.length} unfinished task(s)`,
+            taskIds: lowPrioToday.map((t) => t.id),
+            zone: strictZone ?? state.activeZone,
+          },
+        ],
+        'dashboard'
+      );
+      return {
+        headline: `Park ${lowPrioToday.length} Task(s)`,
+        text: 'Moves matching tasks to Parked and clears any scheduled calendar blocks:',
+        proposal: prop,
+      };
+    }
+
+    if (/\b(lets?\s+park(ed)?\s+this|park\s+this\s+project)\b/i.test(q)) {
+      const recentProj = (() => {
+        for (const msg of [...conversationHistory].reverse()) {
+          if (msg.highlights?.length) {
+            const r = resolveProjectEntity(msg.highlights[0].title, state.projects);
+            if (r.matched) return r.matched;
+          }
+          const r2 = resolveProjectEntity(msg.text, state.projects);
+          if (r2.matched) return r2.matched;
+        }
+        return state.projects.find(
+          (p) => resolveProjectZone(p) === 'Projects' && p.status === 'Active'
+        );
+      })();
+      if (recentProj) {
+        const prop = buildProposalFromActions(
+          `Park Project: ${recentProj.name}`,
+          [
+            {
+              type: 'PARK_PROJECT',
+              projectId: recentProj.id,
+              projectName: recentProj.name,
+              projectStatus: 'Parked',
+              title: recentProj.name,
+              zone: resolveProjectZone(recentProj),
+            },
+          ],
+          'startups'
+        );
+        return {
+          headline: `Park ${recentProj.name}?`,
+          text: `Review below to move ${recentProj.name} to Parked status:`,
+          proposal: prop,
+        };
+      }
+    }
+
+    if (
+      /\b(park this task|add to parked|save for later|park an? (?:idea|task)|park it)\b/i.test(
+        q
+      ) ||
+      (/^park\s+/i.test(q) && !/\bproject\b/i.test(q))
+    ) {
+      const projRes = resolveProjectEntity(raw, state.projects);
+      if (projRes.extractedName && !projRes.matched) {
+        return {
+          headline: `Project "${projRes.extractedName}" Not Found`,
+          text: `Could not find "${projRes.extractedName}" in your projects. Choose an existing project or create it inline:`,
+          clarification: {
+            type: 'clarification_prompt',
+            draft_summary: `Parked Task · ${projRes.extractedName}`,
+            draft_data: {
+              log_type: 'project_resolution',
+              title: raw.replace(/^park\s+(?:this\s+task|an?\s+idea|to\s+parked)?\s*/i, '').trim(),
+              zone: 'Projects',
+              taskStatus: 'Parked',
+              missingProjectName: projRes.extractedName,
+            },
+            missing_fields: [
+              {
+                key: 'projectId',
+                label: 'Project',
+                control: 'dropdown',
+                required: true,
+                options: [
+                  {
+                    value: `__create__:${projRes.extractedName}`,
+                    label: `+ Create "${projRes.extractedName}"`,
+                  },
+                  ...state.projects.map((p) => ({
+                    value: p.id,
+                    label: `${p.name} (${p.status})`,
+                  })),
+                ],
+              },
+            ],
+          },
+        };
+      }
+
+      const cleanTitle =
+        raw
+          .replace(
+            /^(park this task|add to parked|save for later|park an? (?:idea|task)(?: for| in)?|park)\s*/i,
+            ''
+          )
+          .replace(
+            projRes.matched
+              ? new RegExp(
+                  `\\b(?:in|under|for)\\s+${projRes.matched.name}\\b(?:\\s+project)?`,
+                  'gi'
+                )
+              : /^$/,
+            ''
+          )
+          .replace(/\s+/g, ' ')
+          .trim() || 'Parked Backlog Item';
+      const targetProj = projRes.matched;
+      const targetZone = targetProj
+        ? resolveProjectZone(targetProj)
+        : strictZone ?? state.activeZone;
+      const prop = buildProposalFromActions(
+        'Save to Parked Backlog',
+        [
+          {
+            type: 'CREATE_TASK',
+            title: cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1),
+            projectId: targetProj?.id,
+            projectTag: targetProj?.name,
+            zone: targetZone,
+            taskStatus: 'Parked',
+            durationMinutes: 30,
+            energy: 'Low Admin',
+            energyRequired: 'Recovery',
+          },
+        ],
+        'dashboard'
+      );
+      return {
+        headline: 'Park Task Ready',
+        text: `Ready to save "${cleanTitle}" in Parked${targetProj ? ` (${formatProjectBadge(targetProj, targetZone)})` : ''} without cluttering Today's queue:`,
+        proposal: prop,
       };
     }
 
@@ -3050,25 +3708,90 @@ export function AiCopilotModal({
       };
     }
 
-    // 4. /task or task/note quick capture
+    // 4. /task or task/note quick capture (strict deterministic project routing — zero silent fallback!)
     if (
       q.startsWith('/task') ||
-      q.startsWith('add task') ||
-      q.startsWith('create task') ||
+      /\b(add|create)\s+(a\s+)?task\b/i.test(q) ||
       q.startsWith('save ') ||
       q.startsWith('buy ') ||
       q.startsWith('note:')
     ) {
       const clean =
         raw
-          .replace(/^(\/task|add task|create task)\s*/i, '')
+          .replace(/^(\/task|add\s+(?:a\s+)?task|create\s+(?:a\s+)?task)\s*/i, '')
           .trim() || 'Follow-up focus item';
+
+      const projRes = resolveProjectEntity(clean, state.projects);
+      if (projRes.ambiguous.length > 1 || (projRes.extractedName && !projRes.matched)) {
+        const missingName = projRes.extractedName;
+        const candidateOptions = [
+          ...(missingName
+            ? [
+                {
+                  value: `__create__:${missingName}`,
+                  label: `+ Create "${missingName}"`,
+                },
+              ]
+            : []),
+          ...(projRes.ambiguous.length > 1 ? projRes.ambiguous : state.projects).map(
+            (p) => ({
+              value: p.id,
+              label: `${p.name} (${resolveProjectZone(p)} · ${p.status})`,
+            })
+          ),
+        ];
+        return {
+          headline: missingName
+            ? `Project "${missingName}" Not Found`
+            : 'Clarify Target Project',
+          text: missingName
+            ? `I won't guess or route this to another project. Pick an existing project or create "${missingName}":`
+            : 'Multiple projects matched. Choose the exact destination project:',
+          clarification: {
+            type: 'clarification_prompt',
+            draft_summary: `Task · ${missingName ?? 'Select Project'}`,
+            draft_data: {
+              log_type: 'project_resolution',
+              title: clean,
+              zone: strictZone ?? 'Projects',
+              taskStatus: 'Todo',
+              missingProjectName: missingName ?? undefined,
+            },
+            missing_fields: [
+              {
+                key: 'projectId',
+                label: 'Project',
+                control: 'dropdown',
+                required: true,
+                options: candidateOptions,
+              },
+            ],
+          },
+        };
+      }
+
       const classified = classifyCaptureCrossZone(clean, state);
-      const targetZone: Zone =
-        strictZone ?? classified?.zone ?? state.activeZone;
+      const matchedProj = projRes.matched;
+      const targetZone: Zone = matchedProj
+        ? resolveProjectZone(matchedProj)
+        : strictZone ?? classified?.zone ?? state.activeZone;
+
+      const cleanedTaskTitle = matchedProj
+        ? clean
+            .replace(
+              new RegExp(
+                `\\b(?:in|under|for)\\s+(?:the\\s+)?${matchedProj.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s+project)?\\b`,
+                'gi'
+              ),
+              ''
+            )
+            .replace(/^(?:to|:|-)\s*/i, '')
+            .replace(/\s+/g, ' ')
+            .trim() || clean
+        : classified?.title ?? clean;
 
       const actions: CopilotAction[] =
-        classified?.kind === 'note'
+        classified?.kind === 'note' && !matchedProj
           ? [
               {
                 type: 'add_note',
@@ -3081,10 +3804,12 @@ export function AiCopilotModal({
           : [
               {
                 type: 'add_task',
-                title: classified?.title ?? clean,
-                projectId: classified?.targetProjectId,
+                title:
+                  cleanedTaskTitle.charAt(0).toUpperCase() +
+                  cleanedTaskTitle.slice(1),
+                projectId: matchedProj?.id ?? classified?.targetProjectId,
                 zone: targetZone,
-                projectTag: classified?.projectTag,
+                projectTag: matchedProj?.name ?? classified?.projectTag,
                 energyRequired: isRecovery
                   ? 'Recovery'
                   : classified?.energyRequired,
@@ -3098,13 +3823,15 @@ export function AiCopilotModal({
             ];
 
       const prop = buildProposalFromActions(
-        classified?.kind === 'note' ? 'Proposed Note Capture' : 'Proposed Task Routing',
+        classified?.kind === 'note' && !matchedProj
+          ? 'Proposed Note Capture'
+          : `Add Task → ${matchedProj ? formatProjectBadge(matchedProj, targetZone) : targetZone}`,
         actions,
-        classified?.kind === 'note' ? 'notes' : 'dashboard',
+        classified?.kind === 'note' && !matchedProj ? 'notes' : 'dashboard',
         [
           {
             id: makeCopilotId('st-route'),
-            description: `Classified intent & routed to ${targetZone} (${isRecovery ? 'Recovery' : 'Deep Focus'} mode)`,
+            description: `Matched ${matchedProj ? formatProjectBadge(matchedProj, targetZone) : targetZone} (${isRecovery ? 'Recovery' : 'Deep Focus'})`,
             zone: targetZone,
             completed: true,
           },
@@ -3113,7 +3840,7 @@ export function AiCopilotModal({
 
       return {
         headline: 'Review Before Saving',
-        text: `Classified for ${targetZone}. Click Apply Change to save or Edit to tweak:`,
+        text: `Routed to ${matchedProj ? formatProjectBadge(matchedProj, targetZone) : targetZone}. Click Apply Change to save:`,
         proposal: prop,
       };
     }
@@ -3460,9 +4187,17 @@ export function AiCopilotModal({
           endTime: e.endTime,
           zone: e.zone,
         })),
+        projects: state.projects.map((p) => ({
+          id: p.id,
+          name: p.name,
+          zone: resolveProjectZone(p),
+          status: p.status,
+          projectTag: p.projectTag,
+        })),
         tasks: sysCtx.allPendingTasks.map((t) => ({
           id: t.id,
           title: t.title,
+          projectId: t.projectId,
           zone: t.zone,
           projectTag: t.projectTag,
           priority: t.priority,
@@ -3470,6 +4205,15 @@ export function AiCopilotModal({
           dueDate: t.dueDate,
           isOverdue: Boolean(t.dueDate && t.dueDate < sysCtx.todayIso),
         })),
+        parkedTasks: state.tasks
+          .filter((t) => t.status === 'Parked')
+          .map((t) => ({
+            id: t.id,
+            title: t.title,
+            projectId: t.projectId,
+            zone: t.zone,
+            projectTag: t.projectTag,
+          })),
         finances: {
           currency: state.currency,
           monthlyIncome: state.transactions
@@ -3528,7 +4272,9 @@ CORE BEHAVIOR:
    - Goal breakdown ("Break down ... into tasks"): include "breakdown_tasks": [{ "id": "bd_1", "title": "...", "durationMinutes": 30, "energyLabel": "High focus | Medium | Low energy", "zone": "Projects | Work | Personal", "selected": true }]
    - Overdue cleanup ("Clean up my overdue tasks"): include "triage_items": [{ "id": "<real_task_id>", "title": "...", "zone": "...", "dueDate": "...", "decision": "do_today | reschedule | drop" }]
    - Trade-off / strategic choice ("Should I spend this weekend..." / "or resting"): YOU MUST return "decision_card": { "recommendation": "Direct recommendation sentence", "factors": ["Data point 1", "Data point 2"], "tradeOffs": { "gain": "What you gain", "slip": "What slips" }, "options": [{ "id": "opt_1", "label": "Primary button label", "summary": "...", "actions": [...] }, { "id": "opt_2", "label": "Alternative button label", "summary": "...", "actions": [...] }] } (and keep "highlights": [] so the Decision Card is the primary focus).
-   - Concrete mutations: include "proposed_actions" using CREATE_EVENT, UPDATE_EVENT, DELETE_EVENT, CREATE_TASK, LOG_TIME, LOG_HABIT, COMPLETE_TASK, BULK_UPDATE_TASKS, SAFE_DELETE_TASKS, ADD_SPACE_ITEMS, LOG_EXPENSE.
+   - Concrete mutations: include "proposed_actions" using CREATE_EVENT, UPDATE_EVENT, DELETE_EVENT, CREATE_TASK (include exact "projectId" & "projectTag", and "taskStatus": "Parked" when user asks to park/backlog/save for later), PARK_TASK, UNPARK_SCHEDULE_TASK, PARK_PROJECT, CREATE_PROJECT_AND_TASK, LOG_TIME, LOG_HABIT, COMPLETE_TASK, BULK_UPDATE_TASKS, SAFE_DELETE_TASKS, ADD_SPACE_ITEMS, LOG_EXPENSE.
+   - STRICT PROJECT RESOLUTION: ALWAYS match "projectId" & "projectTag" from workspaceSnapshot.projects (even if status is Parked). NEVER silently fall back to Readymadefiles or another project! If the user asks to add a task to a project not in workspaceSnapshot.projects, return "clarification_prompt" with "log_type": "project_resolution" and options including "+ Create '<Name>'" + existing projects.
+   - EXPLICIT PARK COMMANDS: When user says "lets park this" / "park <project>", YOU MUST emit a PARK_PROJECT action in "proposed_actions" — never claim something was parked in prose without an action!
 7. HIGHLIGHT CARDS: EVERY highlight object MUST use these exact 4 fields:
    { "label": "Work | Projects | Personal | Finances", "title": "Exact item name", "meta": "Duration, timing, or metric", "tone": "blue | emerald | amber | violet" }
 8. OUTPUT STRICT JSON ONLY (no markdown code fences, no model names):
@@ -3662,7 +4408,108 @@ ${JSON.stringify(workspaceSnapshot)}`;
 
         if (res.ok && rawText) {
           const parsed = parseCopilotResponse(rawText);
-          const rawActions = parsed.proposed_actions ?? [];
+          let rawActions = parsed.proposed_actions ?? [];
+
+          // Hard deterministic guardrail against Cloud LLM misrouting or forgetting Park actions
+          const promptProjCheck = resolveProjectEntity(trimmed, state.projects);
+          if (
+            promptProjCheck.extractedName &&
+            !promptProjCheck.matched &&
+            /\b(task|add|create|park)\b/i.test(trimmed) &&
+            !parsed.clarification_prompt
+          ) {
+            const unknownName = promptProjCheck.extractedName;
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: makeCopilotId('a'),
+                role: 'assistant',
+                headline: `Project "${unknownName}" Not Found`,
+                text: `Pick an existing project or create "${unknownName}" directly:`,
+                clarification: {
+                  type: 'clarification_prompt',
+                  draft_summary: `Task · ${unknownName}`,
+                  draft_data: {
+                    log_type: 'project_resolution',
+                    title: trimmed,
+                    zone: 'Projects',
+                    taskStatus: /\bpark\b/i.test(trimmed) ? 'Parked' : 'Todo',
+                    missingProjectName: unknownName,
+                  },
+                  missing_fields: [
+                    {
+                      key: 'projectId',
+                      label: 'Project',
+                      control: 'dropdown',
+                      required: true,
+                      options: [
+                        {
+                          value: `__create__:${unknownName}`,
+                          label: `+ Create "${unknownName}"`,
+                        },
+                        ...state.projects.map((p) => ({
+                          value: p.id,
+                          label: `${p.name} (${resolveProjectZone(p)} · ${p.status})`,
+                        })),
+                      ],
+                    },
+                  ],
+                },
+              },
+            ]);
+            setLoading(false);
+            return;
+          }
+
+          if (promptProjCheck.matched && rawActions.length > 0) {
+            const exactProj = promptProjCheck.matched;
+            rawActions = rawActions.map((act) => {
+              const k = act.actionType || act.type || '';
+              if (
+                k === 'CREATE_TASK' ||
+                k === 'add_task' ||
+                k === 'createTask' ||
+                k === 'PARK_TASK'
+              ) {
+                return {
+                  ...act,
+                  projectId: exactProj.id,
+                  projectTag: exactProj.name,
+                  zone: resolveProjectZone(exactProj),
+                  ...( /\b(park|someday|later|backlog)\b/i.test(trimmed) && !act.taskStatus
+                    ? { taskStatus: 'Parked' as const }
+                    : {}),
+                };
+              }
+              return act;
+            });
+          }
+
+          if (
+            rawActions.length === 0 &&
+            /\b(lets?\s+park(ed)?\s+this|park\s+this\s+project)\b/i.test(trimmed)
+          ) {
+            const fbPark = runLocalFallback(trimmed, nextHistory);
+            if (fbPark.proposal) {
+              setProposals((prev) => ({
+                ...prev,
+                [fbPark.proposal!.id]: fbPark.proposal!,
+              }));
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: makeCopilotId('a'),
+                  role: 'assistant',
+                  headline: fbPark.headline,
+                  text: fbPark.text,
+                  proposalId: fbPark.proposal!.id,
+                },
+              ]);
+              setLoading(false);
+              return;
+            }
+          }
+
           let proposalId: string | undefined;
           if (Array.isArray(rawActions) && rawActions.length > 0) {
             const prop = buildProposalFromActions(
@@ -4024,6 +4871,8 @@ ${JSON.stringify(workspaceSnapshot)}`;
                       expandedWidth={expandedWidth}
                       spaces={state.spaces}
                       spaceEntries={state.spaceEntries}
+                      projects={state.projects}
+                      googleCalendarConnected={Boolean(googleAccessToken)}
                       onJumpToView={(view, spaceId) =>
                         jumpTo(view, spaceId ?? linkedProposal?.targetSpaceId)
                       }
@@ -4032,6 +4881,7 @@ ${JSON.stringify(workspaceSnapshot)}`;
                       onApplyProposal={handleApplyProposal}
                       onDismissProposal={handleDismissProposal}
                       onUndoProposal={handleUndoProposal}
+                      onChangeRowProject={handleChangeRowProject}
                       onResolveClarification={handleResolveClarification}
                       onEditClarification={handleEditClarification}
                       onApplyBreakdown={handleApplyBreakdown}

@@ -11,6 +11,7 @@ import type {
 import {
   energyRequiredToLevel,
   inferProjectTagFromText,
+  resolveProjectEntity,
   resolveProjectZone,
   resolveReminderZone,
   resolveTaskDurationMins,
@@ -43,7 +44,7 @@ export interface SystemContextTask {
   priority: string;
   durationMinutes: number;
   durationMins: number;
-  status: 'Todo' | 'Completed' | 'Deleted';
+  status: 'Todo' | 'Parked' | 'Completed' | 'Deleted';
   dueDate?: string;
   snoozeCount: number;
   lastSnoozedAt?: string;
@@ -465,10 +466,13 @@ export function classifyCaptureCrossZone(
   }
 
   // Zone classification across all 3 zones (completely ignores activeZone)
-  const projectTag = inferProjectTagFromText(trimmed, state.projects);
+  const resolvedProj = resolveProjectEntity(trimmed, state.projects);
+  const projectTag =
+    resolvedProj.matched?.name ?? inferProjectTagFromText(trimmed, state.projects);
   const isProjectsCue =
+    Boolean(resolvedProj.matched && resolveProjectZone(resolvedProj.matched) === 'Projects') ||
     Boolean(projectTag) ||
-    /\b(startup|readymadefiles|expertcivil|livfloor|seo|saas|domain|hosting|landing|freelance|dealer|template|mvp|client|webhook)\b/.test(
+    /\b(startup|readymadefiles|expertcivil|expert civil|livfloor|importerr|jypto|seo|saas|domain|hosting|landing|freelance|dealer|template|mvp|client|webhook)\b/.test(
       lower
     );
   const isWorkCue =
@@ -481,18 +485,22 @@ export function classifyCaptureCrossZone(
     );
 
   let zone: Zone = state.activeZone ?? 'Work';
-  if (isProjectsCue) zone = 'Projects';
+  if (resolvedProj.matched) zone = resolveProjectZone(resolvedProj.matched);
+  else if (isProjectsCue) zone = 'Projects';
   else if (isPersonalCue) zone = 'Personal';
   else if (isWorkCue) zone = 'Work';
 
-  // Pick best projectId in target zone
+  // Pick exact matched project FIRST (even if Parked!), never silently fallback away from named project
   const zoneProjects = state.projects.filter(
     (p) => resolveProjectZone(p) === zone && p.status !== 'Parked'
   );
   const matchedProj =
+    resolvedProj.matched ||
     (projectTag &&
-      zoneProjects.find((p) =>
-        p.name.toLowerCase().includes(projectTag.toLowerCase())
+      state.projects.find(
+        (p) =>
+          p.name.toLowerCase() === projectTag.toLowerCase() ||
+          p.projectTag?.toLowerCase() === projectTag.toLowerCase()
       )) ||
     zoneProjects[0] ||
     state.projects.find((p) => resolveProjectZone(p) === zone) ||

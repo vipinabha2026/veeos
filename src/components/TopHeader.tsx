@@ -128,7 +128,13 @@ export function TopHeader({
   sidebarMode = 'expanded',
   onChangeSidebarMode,
 }: TopHeaderProps) {
-  const { state, setActiveZone, setPartnerMode } = useCadence();
+  const {
+    state,
+    setActiveZone,
+    setPartnerMode,
+    calendarNeedsReconnect,
+    connectGoogleCalendarOAuth,
+  } = useCadence();
 
   const handleZoneChange = (zone: Zone) => {
     setActiveZone(zone);
@@ -251,8 +257,18 @@ export function TopHeader({
         </div>
       )}
 
-      {/* Right: Search (⌘K) + Ask AI + Unified Capture */}
+      {/* Right: Reconnect Calendar (only when needed) + Search (⌘K) + Ask AI + Unified Capture */}
       <div className="flex shrink-0 items-center gap-1.5">
+        {calendarNeedsReconnect && (
+          <button
+            type="button"
+            onClick={() => void connectGoogleCalendarOAuth()}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1 text-[11px] font-medium text-[#92400E] transition-colors hover:bg-[#FEF3C7]"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" />
+            <span>Reconnect Calendar</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenSearch}
