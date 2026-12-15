@@ -125,6 +125,7 @@ export function SettingsView({
     addBoardStatus,
     renameBoardStatus,
     removeBoardStatus,
+    reorderBoardStatuses,
     updateSpaceStatusOptions,
     addBankAccount,
     updateBankAccount,
@@ -663,7 +664,7 @@ export function SettingsView({
                     </form>
 
                     <div className="mt-4 divide-y divide-[#F3F4EE] rounded-2xl border border-[#EAECE5]">
-                      {boardCols.map((col) => {
+                      {boardCols.map((col, idx) => {
                         const style = getBoardStatusStyle(col.color);
                         const canDelete =
                           boardCols.length > 2 &&
@@ -680,7 +681,29 @@ export function SettingsView({
                             key={col.id}
                             className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5"
                           >
-                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => reorderBoardStatuses(idx, idx - 1)}
+                                  aria-label={`Move ${col.label} up`}
+                                  title="Move up"
+                                  className="rounded border border-[#E5E7E0] bg-[#FAFBF8] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#4B5563] hover:bg-white disabled:opacity-30"
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === boardCols.length - 1}
+                                  onClick={() => reorderBoardStatuses(idx, idx + 1)}
+                                  aria-label={`Move ${col.label} down`}
+                                  title="Move down"
+                                  className="rounded border border-[#E5E7E0] bg-[#FAFBF8] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#4B5563] hover:bg-white disabled:opacity-30"
+                                >
+                                  ↓
+                                </button>
+                              </div>
                               <span
                                 className="h-2.5 w-2.5 shrink-0 rounded-full"
                                 style={{ backgroundColor: style.dotColor }}

@@ -1299,81 +1299,26 @@ export function SpacesView({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <select
-                              aria-label={`Category for ${w.title}`}
-                              value={w.category}
-                              onChange={(e) =>
-                                updateWishlistItem(w.id, {
-                                  category: e.target.value as WishlistItem['category'],
-                                })
-                              }
-                              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold focus:outline-none ${WISHLIST_CATEGORY_PILLS[w.category]}`}
+                            <span
+                              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${WISHLIST_CATEGORY_PILLS[w.category]}`}
                             >
-                              {WISHLIST_CATEGORIES.map((cat) => (
-                                <option key={cat} value={cat}>
-                                  {cat}
-                                </option>
-                              ))}
-                            </select>
-
-                            <select
-                              aria-label={`Priority for ${w.title}`}
-                              value={w.priority}
-                              onChange={(e) =>
-                                updateWishlistItem(w.id, {
-                                  priority: e.target.value as WishlistItem['priority'],
-                                })
-                              }
-                              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold focus:outline-none ${WISHLIST_PRIORITY_PILLS[w.priority]}`}
+                              {w.category}
+                            </span>
+                            <span
+                              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${WISHLIST_PRIORITY_PILLS[w.priority]}`}
                             >
-                              {WISHLIST_PRIORITIES.map((pr) => (
-                                <option key={pr} value={pr}>
-                                  {pr} Priority
-                                </option>
-                              ))}
-                            </select>
+                              {w.priority}
+                            </span>
                           </div>
 
                           <div className="flex items-center gap-1.5">
-                            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#EAECE5] bg-[#FAFBF8] px-2.5 py-0.5">
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#EAECE5] bg-[#FAFBF8] px-2.5 py-0.5 text-[11px] font-medium text-[#374151]">
                               <span
                                 className="h-1.5 w-1.5 shrink-0 rounded-full"
                                 style={{ backgroundColor: statusDot }}
                               />
-                              <select
-                                aria-label={`Status for ${w.title}`}
-                                value={goalStatus}
-                                onChange={(e) => {
-                                  const next = e.target.value as NonNullable<
-                                    WishlistItem['goalStatus']
-                                  >;
-                                  if (next === 'Purchased') {
-                                    unlockAudioContext();
-                                    playTaskCompleteSound();
-                                    updateWishlistItem(w.id, {
-                                      purchased: true,
-                                      goalStatus: 'Purchased',
-                                    });
-                                  } else if (next === 'Target Funded') {
-                                    updateWishlistItem(w.id, {
-                                      purchased: false,
-                                      savedAmount: w.targetAmount,
-                                      goalStatus: 'Target Funded',
-                                    });
-                                  } else {
-                                    updateWishlistItem(w.id, {
-                                      purchased: false,
-                                      goalStatus: 'Saving',
-                                    });
-                                  }
-                                }}
-                                className="bg-transparent text-[11px] font-medium text-[#18191B] focus:outline-none"
-                              >
-                                <option value="Saving">Saving</option>
-                                <option value="Target Funded">Target Funded</option>
-                                <option value="Purchased">Purchased</option>
-                              </select>
-                            </div>
+                              {goalStatus}
+                            </span>
 
                             <button
                               type="button"
@@ -1405,7 +1350,7 @@ export function SpacesView({
                         <div className="mt-2.5 flex items-center justify-between gap-3">
                           <div className="min-w-0 flex-1">
                             {isEditingThis ? (
-                              <div className="space-y-2">
+                              <div className="space-y-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBF8] p-3">
                                 <input
                                   type="text"
                                   aria-label={`Goal title for ${w.title}`}
@@ -1415,7 +1360,7 @@ export function SpacesView({
                                       title: e.target.value,
                                     })
                                   }
-                                  className="w-full rounded-lg border border-[#E2E8F0] bg-[#FAFBF8] px-2.5 py-1 text-[13.5px] font-semibold text-[#18191B]"
+                                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[13.5px] font-semibold text-[#18191B]"
                                 />
                                 <input
                                   type="text"
@@ -1427,8 +1372,90 @@ export function SpacesView({
                                     })
                                   }
                                   placeholder="Notes..."
-                                  className="w-full rounded-lg border border-[#E2E8F0] bg-[#FAFBF8] px-2.5 py-1 text-[12px] text-[#4B5563]"
+                                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[12px] text-[#4B5563]"
                                 />
+                                <div className="grid grid-cols-3 gap-2">
+                                  <div>
+                                    <label className="block text-[10px] font-medium text-[#6B7280]">
+                                      Category
+                                    </label>
+                                    <select
+                                      aria-label={`Category for ${w.title}`}
+                                      value={w.category}
+                                      onChange={(e) =>
+                                        updateWishlistItem(w.id, {
+                                          category: e.target.value as WishlistItem['category'],
+                                        })
+                                      }
+                                      className="mt-0.5 w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-[11.5px]"
+                                    >
+                                      {WISHLIST_CATEGORIES.map((cat) => (
+                                        <option key={cat} value={cat}>
+                                          {cat}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-medium text-[#6B7280]">
+                                      Priority
+                                    </label>
+                                    <select
+                                      aria-label={`Priority for ${w.title}`}
+                                      value={w.priority}
+                                      onChange={(e) =>
+                                        updateWishlistItem(w.id, {
+                                          priority: e.target.value as WishlistItem['priority'],
+                                        })
+                                      }
+                                      className="mt-0.5 w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-[11.5px]"
+                                    >
+                                      {WISHLIST_PRIORITIES.map((pr) => (
+                                        <option key={pr} value={pr}>
+                                          {pr}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-medium text-[#6B7280]">
+                                      Status
+                                    </label>
+                                    <select
+                                      aria-label={`Status for ${w.title}`}
+                                      value={goalStatus}
+                                      onChange={(e) => {
+                                        const next = e.target.value as NonNullable<
+                                          WishlistItem['goalStatus']
+                                        >;
+                                        if (next === 'Purchased') {
+                                          unlockAudioContext();
+                                          playTaskCompleteSound();
+                                          updateWishlistItem(w.id, {
+                                            purchased: true,
+                                            goalStatus: 'Purchased',
+                                          });
+                                        } else if (next === 'Target Funded') {
+                                          updateWishlistItem(w.id, {
+                                            purchased: false,
+                                            savedAmount: w.targetAmount,
+                                            goalStatus: 'Target Funded',
+                                          });
+                                        } else {
+                                          updateWishlistItem(w.id, {
+                                            purchased: false,
+                                            goalStatus: 'Saving',
+                                          });
+                                        }
+                                      }}
+                                      className="mt-0.5 w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-[11.5px]"
+                                    >
+                                      <option value="Saving">Saving</option>
+                                      <option value="Target Funded">Target Funded</option>
+                                      <option value="Purchased">Purchased</option>
+                                    </select>
+                                  </div>
+                                </div>
                                 <div className="grid grid-cols-3 gap-2">
                                   <div>
                                     <label className="block text-[10px] font-medium text-[#6B7280]">

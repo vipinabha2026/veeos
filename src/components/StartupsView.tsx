@@ -118,6 +118,8 @@ export function StartupsView() {
   const [vTaskEnergy, setVTaskEnergy] = useState<EnergyLevel>('Medium Ops');
   const [vTaskMinutes, setVTaskMinutes] = useState(30);
   const [projectsTab, setProjectsTab] = useState<'overview' | 'board' | 'alerts'>('overview');
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dragOverColId, setDragOverColId] = useState<string | null>(null);
   const [taskDateFilter, setTaskDateFilter] =
     useState<DateRangeFilterValue>(DEFAULT_DATE_RANGE);
 
@@ -949,10 +951,31 @@ export function StartupsView() {
             const colStyle = getBoardStatusStyle(col.color);
             const doneColId =
               boardColumns.find((c) => c.kind === 'done')?.id ?? 'Completed';
+            const isDropTarget = dragOverColId === col.id;
             return (
             <div
               key={col.id}
-              className={`rounded-[20px] border bg-white p-4 ${colStyle.columnBorder}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverColId !== col.id) setDragOverColId(col.id);
+              }}
+              onDragLeave={() => {
+                if (dragOverColId === col.id) setDragOverColId(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const droppedId =
+                  e.dataTransfer.getData('text/plain') || draggingTaskId;
+                setDragOverColId(null);
+                setDraggingTaskId(null);
+                if (droppedId) {
+                  updateTask(droppedId, { boardStatus: col.id });
+                }
+              }}
+              className={`rounded-[20px] border bg-white p-4 transition-all ${colStyle.columnBorder} ${
+                isDropTarget ? 'ring-2 ring-[#4F46E5]/40 bg-[#F8FAFC]' : ''
+              }`}
             >
               <div
                 className={`-mx-1 -mt-1 mb-3 flex items-center justify-between rounded-xl px-2.5 py-2 ${colStyle.columnTint}`}
@@ -981,7 +1004,19 @@ export function StartupsView() {
                     return (
                       <div
                         key={task.id}
-                        className="rounded-xl border border-[#E5E7EB] bg-white p-3 transition-shadow hover:shadow-xs"
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('text/plain', task.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          setDraggingTaskId(task.id);
+                        }}
+                        onDragEnd={() => {
+                          setDraggingTaskId(null);
+                          setDragOverColId(null);
+                        }}
+                        className={`cursor-grab rounded-xl border border-[#E5E7EB] bg-white p-3 transition-all hover:border-[#CBD5E1] hover:shadow-xs active:cursor-grabbing ${
+                          draggingTaskId === task.id ? 'opacity-50' : ''
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-[11px] font-medium text-[#0D9488]">
@@ -1001,30 +1036,13 @@ export function StartupsView() {
                         <div className="mt-1 text-[13px] font-semibold text-[#111827]">
                           {task.title}
                         </div>
-                        <div className="mt-1 text-[11.5px] text-[#6B7280]">
-                          Assignee:{' '}
-                          <strong className="font-medium text-[#111827]">
-                            {task.assignee ?? 'Me'}
-                          </strong>{' '}
-                          · {formatEnergyLabel(task.energy)}
-                        </div>
-                        <div className="mt-2.5 flex items-center gap-2">
-                          <select
-                            aria-label={`Move ${task.title} to status`}
-                            value={col.id}
-                            onChange={(e) =>
-                              updateTask(task.id, {
-                                boardStatus: e.target.value,
-                              })
-                            }
-                            className="min-w-0 flex-1 rounded-md border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-1 text-[11px] font-medium text-[#111827]"
-                          >
-                            {boardColumns.map((targetCol) => (
-                              <option key={targetCol.id} value={targetCol.id}>
-                                {targetCol.label}
-                              </option>
-                            ))}
-                          </select>
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className="text-[11.5px] text-[#6B7280]">
+                            <strong className="font-medium text-[#111827]">
+                              {task.assignee ?? 'Me'}
+                            </strong>{' '}
+                            · {formatEnergyLabel(task.energy)}
+                          </span>
                           {col.kind !== 'done' ? (
                             <button
                               type="button"
