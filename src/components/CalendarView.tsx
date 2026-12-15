@@ -19,6 +19,7 @@ import { GoogleCalendarModal } from './GoogleCalendarModal';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  CloseIcon,
   PlusIcon,
   TrashIcon,
 } from './Icons';
@@ -2119,10 +2120,11 @@ export function CalendarView() {
                                   <button
                                     type="button"
                                     onClick={() => setComposerSlot(null)}
-                                    aria-label="Close composer"
-                                    className="rounded-full px-2 py-0.5 text-[11px] text-[#6C6E68] hover:bg-[#F3F4EE] hover:text-[#18191B]"
+                                    aria-label="Close"
+                                    title="Close"
+                                    className="rounded-full border border-[#E5E7E0] bg-white p-1 text-[#6C6E68] transition-colors hover:bg-[#F3F4EE] hover:text-[#18191B]"
                                   >
-                                    Esc
+                                    <CloseIcon className="h-3.5 w-3.5" />
                                   </button>
                                 </div>
 

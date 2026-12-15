@@ -55,17 +55,10 @@ const VIEW_SHORTCUTS: SearchHit[] = [
   },
   {
     id: 'v-startups',
-    title: 'Projects & Side Business',
-    subtitle: 'Projects, income goals & team tasks',
+    title: 'Projects & Office Projects',
+    subtitle: 'Projects, deliverables & shared team board',
     badge: 'View',
     view: 'startups',
-  },
-  {
-    id: 'v-career',
-    title: 'Work & Career',
-    subtitle: 'Work tasks & upcoming deadlines',
-    badge: 'View',
-    view: 'career',
   },
   {
     id: 'v-finance',
@@ -214,16 +207,21 @@ export function CommandPalette({
 
     selectProjectsForZone(state.projects, activeZone, isPartner).forEach((p) => {
       const targetView: ViewId =
-        p.pillar === 'Core Job & Ops'
-          ? 'career'
-          : p.isStartup || p.pillar === 'Startup Sprints'
-            ? 'startups'
-            : 'assets';
+        p.pillar === 'Core Job & Ops' ||
+        p.isStartup ||
+        p.pillar === 'Startup Sprints'
+          ? 'startups'
+          : 'assets';
       items.push({
         id: p.id,
         title: p.name,
         subtitle: `${formatPillarLabel(p.pillar)} · ${p.status}`,
-        badge: p.isStartup ? 'Side Project' : 'Project',
+        badge:
+          p.pillar === 'Core Job & Ops'
+            ? 'Office Project'
+            : p.isStartup
+              ? 'Side Project'
+              : 'Project',
         view: targetView,
       });
     });

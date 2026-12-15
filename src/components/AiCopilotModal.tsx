@@ -123,6 +123,62 @@ function toBadgeZone(
   return 'Personal';
 }
 
+function extractDelegationFromText(
+  text: string,
+  teamMembers: string[]
+): {
+  assignee?: string;
+  delegationStatus?: 'Actionable' | 'Waiting On';
+  cleanedText: string;
+} {
+  let cleaned = text;
+  let assignee: string | undefined;
+  let delegationStatus: 'Actionable' | 'Waiting On' | undefined;
+
+  const isWaitingPhrase = /\b(waiting(?:\s+on|\s+for)?|pending\s+review|in\s+review)\b/i.test(
+    text
+  );
+  if (isWaitingPhrase) {
+    delegationStatus = 'Waiting On';
+  }
+
+  const explicitMatch = text.match(
+    /\b(?:assign(?:ed)?\s+to|delegate(?:d)?\s+to|for\s+teammate)\s+([a-z][a-z.'-]{1,24})\b/i
+  );
+  if (explicitMatch?.[1]) {
+    const rawName = explicitMatch[1].trim();
+    const known = teamMembers.find(
+      (m) => m.toLowerCase() === rawName.toLowerCase()
+    );
+    assignee =
+      known ?? rawName.charAt(0).toUpperCase() + rawName.slice(1);
+    if (!delegationStatus && assignee.toLowerCase() !== 'me') {
+      delegationStatus = 'Waiting On';
+    }
+    cleaned = cleaned
+      .replace(explicitMatch[0], '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  } else {
+    for (const member of teamMembers) {
+      if (member.toLowerCase() === 'me') continue;
+      const escaped = member.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escaped}\\b`, 'i').test(text)) {
+        assignee = member;
+        if (!delegationStatus) delegationStatus = 'Waiting On';
+        break;
+      }
+    }
+  }
+
+  cleaned = cleaned
+    .replace(/\b(?:mark\s+as\s+waiting(?:\s+on)?|status\s*:?\s*waiting)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return { assignee, delegationStatus, cleanedText: cleaned };
+}
+
 export function AiCopilotModal({
   open,
   onClose,
@@ -509,16 +565,17 @@ export function AiCopilotModal({
       }
 
       if (kind === 'PARK_PROJECT') {
-        const { project } = resolveActionProject(act, 'Projects');
+        const { project } = resolveActionProject(act, act.zone ?? 'Projects');
         const nextStatus = act.projectStatus ?? 'Parked';
+        const projZone = project ? resolveProjectZone(project) : (act.zone ?? 'Projects');
         return {
           id: makeCopilotId(`diff-${idx}`),
-          zone: project ? toBadgeZone(resolveProjectZone(project)) : 'Projects',
+          zone: toBadgeZone(projZone),
           itemTitle: project?.name ?? act.projectName ?? act.title ?? 'Project',
           currentValue: project?.status ?? 'Active',
           proposedValue: `Project status → ${nextStatus}`,
           projectId: project?.id,
-          projectBadge: project ? formatProjectBadge(project, 'Projects') : undefined,
+          projectBadge: project ? formatProjectBadge(project, projZone) : undefined,
           statusBadge: nextStatus === 'Parked' ? ('Parked' as const) : ('Todo' as const),
           action: {
             ...act,
@@ -529,19 +586,121 @@ export function AiCopilotModal({
         };
       }
 
-      if (kind === 'CREATE_PROJECT_AND_TASK') {
-        const projName = act.projectName ?? act.projectTag ?? 'New Project';
-        const dur = act.durationMinutes ?? 30;
-        const isParked = act.taskStatus === 'Parked';
+      if (kind === 'CREATE_PROJECT') {
+        const projName = act.projectName ?? act.title ?? 'New Project';
+        const targetZone: Zone =
+          act.zone ?? (state.activeZone === 'Work' ? 'Work' : 'Projects');
         return {
           id: makeCopilotId(`diff-${idx}`),
-          zone: 'Projects',
+          zone: toBadgeZone(targetZone),
+          itemTitle: projName,
+          currentValue: 'Not in project list',
+          proposedValue:
+            targetZone === 'Work'
+              ? 'Create office project (Work · Team Board enabled)'
+              : 'Create project',
+          projectBadge: `${targetZone} > ${projName}`,
+          statusBadge: 'Todo' as const,
+          action: {
+            ...act,
+            type: 'CREATE_PROJECT',
+            projectName: projName,
+            zone: targetZone,
+          },
+        };
+      }
+
+      if (kind === 'CREATE_PROJECT_AND_TASK') {
+        const projName = act.projectName ?? act.projectTag ?? 'New Project';
+        const projZone: Zone = act.zone ?? 'Projects';
+        const dur = act.durationMinutes ?? 30;
+        const isParked = act.taskStatus === 'Parked';
+        const delegSuffix = act.assignee
+          ? ` · Assignee: ${act.assignee}${act.delegationStatus === 'Waiting On' ? ' (Waiting)' : ''}`
+          : '';
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: toBadgeZone(projZone),
           itemTitle: act.title ?? 'New Task',
           currentValue: `New project "${projName}"`,
-          proposedValue: `Create "${projName}" + ${isParked ? 'Park' : 'Add'} task (${dur}m)`,
-          projectBadge: `Projects > ${projName}`,
+          proposedValue: `Create "${projName}" + ${isParked ? 'Park' : 'Add'} task (${dur}m)${delegSuffix}`,
+          projectBadge: `${projZone} > ${projName}`,
           statusBadge: isParked ? ('Parked' as const) : ('Todo' as const),
-          action: { ...act, type: 'CREATE_PROJECT_AND_TASK', projectName: projName },
+          action: {
+            ...act,
+            type: 'CREATE_PROJECT_AND_TASK',
+            projectName: projName,
+            zone: projZone,
+          },
+        };
+      }
+
+      if (
+        kind === 'UPDATE_TASK' ||
+        kind === 'update_task' ||
+        kind === 'updateTask' ||
+        kind === 'edit_task'
+      ) {
+        const needle = act.title?.trim().toLowerCase() ?? '';
+        const matchedTask =
+          state.tasks.find((t) => t.id === act.taskId) ??
+          (needle
+            ? state.tasks.find((t) => t.title.toLowerCase() === needle) ??
+              state.tasks.find(
+                (t) =>
+                  t.title.toLowerCase().includes(needle) ||
+                  needle.includes(t.title.toLowerCase())
+              )
+            : undefined);
+        const effZone: Zone =
+          matchedTask?.zone ?? act.zone ?? state.activeZone;
+        const proj = matchedTask
+          ? state.projects.find((p) => p.id === matchedTask.projectId)
+          : undefined;
+
+        const currParts: string[] = [];
+        const nextParts: string[] = [];
+        if (act.durationMinutes !== undefined) {
+          currParts.push(`${matchedTask?.durationMinutes ?? 30}m`);
+          nextParts.push(`${act.durationMinutes}m`);
+        }
+        if (act.priority !== undefined) {
+          currParts.push(matchedTask?.priority ?? 'Medium');
+          nextParts.push(act.priority);
+        }
+        if (act.energy !== undefined) {
+          currParts.push(matchedTask?.energy ?? 'Low Admin');
+          nextParts.push(act.energy);
+        }
+        if (act.date !== undefined) {
+          currParts.push(matchedTask?.dueDate ? `Due ${matchedTask.dueDate}` : 'No date');
+          nextParts.push(`Due ${act.date}`);
+        }
+        if (act.assignee !== undefined || act.delegationStatus !== undefined || currParts.length === 0) {
+          const currAssign = matchedTask?.assignee ?? 'Me';
+          const currDel = matchedTask?.delegationStatus ?? 'Actionable';
+          const nextAssign = act.assignee ?? currAssign;
+          const nextDel = act.delegationStatus ?? currDel;
+          currParts.push(`${currAssign} · ${currDel === 'Waiting On' ? 'Waiting' : 'Next Steps'}`);
+          nextParts.push(`${nextAssign} · ${nextDel === 'Waiting On' ? 'Waiting' : 'Next Steps'}`);
+        }
+
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: toBadgeZone(effZone),
+          itemTitle: matchedTask?.title ?? act.title ?? 'Update Task',
+          currentValue: act.diffFrom ?? currParts.join(' · '),
+          proposedValue: act.diffTo ?? nextParts.join(' · '),
+          projectId: proj?.id,
+          projectBadge: proj ? formatProjectBadge(proj, effZone) : undefined,
+          statusBadge: act.taskStatus === 'Parked' ? ('Parked' as const) : ('Todo' as const),
+          action: {
+            ...act,
+            type: 'UPDATE_TASK',
+            taskId: matchedTask?.id ?? act.taskId,
+            title: matchedTask?.title ?? act.title,
+            zone: effZone,
+          },
         };
       }
 
@@ -565,6 +724,9 @@ export function AiCopilotModal({
         const destLabel = unresolvedName
           ? `${effectiveZone} > ${unresolvedName}`
           : formatProjectBadge(matchedProj, effectiveZone);
+        const delegSuffix = act.assignee
+          ? ` · Assignee: ${act.assignee}${act.delegationStatus === 'Waiting On' ? ' (Waiting)' : ''}`
+          : '';
         return {
           id: makeCopilotId(`diff-${idx}`),
           zone: toBadgeZone(effectiveZone),
@@ -572,7 +734,7 @@ export function AiCopilotModal({
           currentValue: act.diffFrom ?? 'Not in task queue',
           proposedValue:
             act.diffTo ??
-            `${isParked ? 'Park task' : hasSlot ? `Schedule ${act.date} ${formatTime12h(act.startTime || act.time!)}` : 'Create task'} · ${dur}m (${destLabel})`,
+            `${isParked ? 'Park task' : hasSlot ? `Schedule ${act.date} ${formatTime12h(act.startTime || act.time!)}` : 'Create task'} · ${dur}m (${destLabel})${delegSuffix}`,
           projectId: matchedProj?.id,
           projectBadge: destLabel,
           statusBadge: isParked
@@ -856,7 +1018,7 @@ export function AiCopilotModal({
     actions.forEach((act, actionIdx) => {
       const kind = act.actionType || act.type;
       if (kind === 'PARK_PROJECT') {
-        const { project } = resolveActionProject(act, 'Projects');
+        const { project } = resolveActionProject(act, act.zone ?? 'Projects');
         const targetId = project?.id ?? act.projectId;
         if (targetId) {
           const nextStatus = act.projectStatus ?? 'Parked';
@@ -864,6 +1026,31 @@ export function AiCopilotModal({
           summaries.push(
             `${project?.name ?? 'Project'} marked ${nextStatus}`
           );
+        }
+      } else if (kind === 'CREATE_PROJECT' && (act.projectName || act.title)) {
+        const projName = (act.projectName ?? act.title ?? '').trim();
+        const targetZone: Zone =
+          act.zone ?? (state.activeZone === 'Work' ? 'Work' : 'Projects');
+        const existing = state.projects.find(
+          (p) => p.name.toLowerCase() === projName.toLowerCase()
+        );
+        if (!existing && projName) {
+          addProject({
+            name: projName,
+            pillar: zoneToDefaultPillar(targetZone),
+            status: act.projectStatus ?? 'Active',
+            slot:
+              act.slot ??
+              (targetZone === 'Work'
+                ? 'Mon–Sat · 9:00 AM – 6:00 PM'
+                : 'Sundays · 9:00 AM – 12:00 PM'),
+            nextMilestone:
+              act.title && act.title !== projName
+                ? act.title
+                : 'Kickoff milestone',
+            isStartup: targetZone === 'Projects',
+          });
+          summaries.push(`Created ${targetZone} project "${projName}"`);
         }
       } else if (kind === 'PARK_TASK') {
         const ids = act.taskIds?.length
@@ -900,7 +1087,10 @@ export function AiCopilotModal({
           name: act.projectName,
           pillar: zoneToDefaultPillar(targetZone),
           status: 'Active',
-          slot: 'Open Focus Time',
+          slot:
+            targetZone === 'Work'
+              ? 'Mon–Sat · 9:00 AM – 6:00 PM'
+              : 'Sundays · 9:00 AM – 12:00 PM',
           nextMilestone: act.title || 'Kickoff task',
           isStartup: targetZone === 'Projects',
         });
@@ -912,6 +1102,8 @@ export function AiCopilotModal({
           energyRequired: act.energyRequired,
           energy: act.energy ?? 'Low Admin',
           durationMinutes: act.durationMinutes ?? 30,
+          assignee: act.assignee,
+          delegationStatus: act.delegationStatus,
           status: act.taskStatus ?? 'Todo',
           dueDate: act.taskStatus === 'Parked' ? undefined : act.date,
         });
@@ -921,8 +1113,55 @@ export function AiCopilotModal({
           projectBadge: `${targetZone} > ${act.projectName}`,
         };
         summaries.push(
-          `Created project "${act.projectName}" + ${act.taskStatus === 'Parked' ? 'parked' : 'added'} "${act.title}"`
+          `Created project "${act.projectName}" + ${act.taskStatus === 'Parked' ? 'parked' : 'added'} "${act.title}"${act.assignee ? ` (Assignee: ${act.assignee})` : ''}`
         );
+      } else if (
+        kind === 'UPDATE_TASK' ||
+        kind === 'update_task' ||
+        kind === 'updateTask' ||
+        kind === 'edit_task'
+      ) {
+        const needle = act.title?.trim().toLowerCase() ?? '';
+        const targetTask =
+          state.tasks.find((t) => t.id === act.taskId) ??
+          (needle
+            ? state.tasks.find((t) => t.title.toLowerCase() === needle) ??
+              state.tasks.find(
+                (t) =>
+                  t.title.toLowerCase().includes(needle) ||
+                  needle.includes(t.title.toLowerCase())
+              )
+            : undefined);
+        if (targetTask) {
+          const cleanDur =
+            typeof act.durationMinutes === 'number' && act.durationMinutes > 0
+              ? Math.max(5, Math.round(act.durationMinutes))
+              : undefined;
+          updateTask(targetTask.id, {
+            ...(cleanDur !== undefined ? { durationMinutes: cleanDur } : {}),
+            ...(act.priority !== undefined ? { priority: act.priority } : {}),
+            ...(act.energy !== undefined ? { energy: act.energy } : {}),
+            ...(act.energyRequired !== undefined
+              ? { energyRequired: act.energyRequired }
+              : {}),
+            ...(act.assignee !== undefined ? { assignee: act.assignee } : {}),
+            ...(act.delegationStatus
+              ? { delegationStatus: act.delegationStatus }
+              : {}),
+            ...(act.taskStatus ? { status: act.taskStatus } : {}),
+            ...(act.date ? { dueDate: act.date } : {}),
+          });
+          const changeNotes = [
+            cleanDur !== undefined ? `${cleanDur}m` : '',
+            act.priority ?? '',
+            act.assignee ?? '',
+            act.delegationStatus === 'Waiting On' ? 'Waiting' : '',
+            act.date ? `Due ${act.date}` : '',
+          ].filter(Boolean);
+          summaries.push(
+            `Updated "${targetTask.title}"${changeNotes.length ? ` (${changeNotes.join(' · ')})` : ''}`
+          );
+        }
       } else if (kind === 'ADD_SPACE_ITEMS') {
         const spaceObj = resolveSpaceByName(act.targetSpace);
         if (spaceObj) {
@@ -998,6 +1237,8 @@ export function AiCopilotModal({
           energyRequired: act.energyRequired,
           energy: act.energy ?? 'Low Admin',
           durationMinutes: act.durationMinutes ?? 30,
+          assignee: act.assignee,
+          delegationStatus: act.delegationStatus,
           status: isParked ? 'Parked' : 'Todo',
           dueDate: isParked ? undefined : act.date,
           recurrenceRule: act.recurrenceRule,
@@ -1018,7 +1259,7 @@ export function AiCopilotModal({
           projectBadge: badge,
         };
         summaries.push(
-          `${isParked ? 'Parked' : 'Added'} "${act.title}" in ${badge}${act.recurrenceRule ? ` · ${act.recurrenceRule}` : ''}`
+          `${isParked ? 'Parked' : 'Added'} "${act.title}" in ${badge}${act.assignee ? ` · ${act.assignee}` : ''}${act.delegationStatus === 'Waiting On' ? ' (Waiting)' : ''}${act.recurrenceRule ? ` · ${act.recurrenceRule}` : ''}`
         );
       } else if (
         (kind === 'add_reminder' || kind === 'CREATE_EVENT') &&
@@ -1550,7 +1791,10 @@ export function AiCopilotModal({
           name: newProjName,
           pillar: zoneToDefaultPillar(resolvedZone),
           status: 'Active',
-          slot: 'Open Focus Time',
+          slot:
+            resolvedZone === 'Work'
+              ? 'Mon–Sat · 9:00 AM – 6:00 PM'
+              : 'Sundays · 9:00 AM – 12:00 PM',
           nextMilestone: taskTitle,
           isStartup: resolvedZone === 'Projects',
         });
@@ -1561,6 +1805,13 @@ export function AiCopilotModal({
           projectTag: newProjName,
           energy: 'Low Admin',
           durationMinutes: draft.durationMinutes ?? 30,
+          assignee:
+            typeof draft.assignee === 'string' ? draft.assignee : undefined,
+          delegationStatus:
+            draft.delegationStatus === 'Waiting On' ||
+            draft.delegationStatus === 'Actionable'
+              ? draft.delegationStatus
+              : undefined,
           status: taskStatus,
           dueDate: taskStatus === 'Parked' ? undefined : targetDate,
         });
@@ -1576,6 +1827,13 @@ export function AiCopilotModal({
             projectTag: proj.name,
             energy: 'Low Admin',
             durationMinutes: draft.durationMinutes ?? 30,
+            assignee:
+              typeof draft.assignee === 'string' ? draft.assignee : undefined,
+            delegationStatus:
+              draft.delegationStatus === 'Waiting On' ||
+              draft.delegationStatus === 'Actionable'
+                ? draft.delegationStatus
+                : undefined,
             status: taskStatus,
             dueDate: taskStatus === 'Parked' ? undefined : targetDate,
           });
@@ -3315,7 +3573,265 @@ export function AiCopilotModal({
       };
     }
 
-    // (Incomplete & Complete Expense/Income logs handled above in 0E)
+    // 0N. Work / Office Project Creation & Team Board Queries / Delegation
+    if (
+      (/\b(create|add|new|start)\s+(an?\s+)?(office\s+|work\s+|team\s+)?project\b/i.test(
+        q
+      ) ||
+        q.startsWith('/project ')) &&
+      !/\btask\b/i.test(q)
+    ) {
+      const projName = raw
+        .replace(
+          /^(\/project\s+|(?:please\s+)?(?:create|add|new|start)\s+(?:an?\s+)?(?:office\s+|work\s+|team\s+)?project(?:\s+called|\s+named)?\s*)/i,
+          ''
+        )
+        .replace(/^[:-\s]+/, '')
+        .trim();
+      if (projName) {
+        const isExplicitWork =
+          /\b(office|work|core job|team)\b/i.test(q) ||
+          (strictZone ?? state.activeZone) === 'Work';
+        const targetZone: Zone = isExplicitWork ? 'Work' : 'Projects';
+        const existing = state.projects.find(
+          (p) => p.name.toLowerCase() === projName.toLowerCase()
+        );
+        if (existing) {
+          return {
+            headline: `Project Already Exists (${existing.name})`,
+            text: `"${existing.name}" is already in ${resolveProjectZone(existing)} with status ${existing.status}.`,
+          };
+        }
+        const prop = buildProposalFromActions(
+          `Create ${targetZone === 'Work' ? 'Office Project' : 'Project'}: ${projName}`,
+          [
+            {
+              type: 'CREATE_PROJECT',
+              projectName: projName,
+              title: projName,
+              zone: targetZone,
+              slot:
+                targetZone === 'Work'
+                  ? 'Mon–Sat · 9:00 AM – 6:00 PM'
+                  : 'Sundays · 9:00 AM – 12:00 PM',
+            },
+          ],
+          'startups',
+          [
+            {
+              id: makeCopilotId('st-proj'),
+              description: `Prepared ${targetZone === 'Work' ? 'Office Project (no finance metrics)' : 'Project'} + Team Board workspace`,
+              zone: toBadgeZone(targetZone),
+              completed: true,
+            },
+          ]
+        );
+        return {
+          headline: `New ${targetZone === 'Work' ? 'Office Project' : 'Project'} Ready`,
+          text: `Ready to create "${projName}" in ${targetZone}${targetZone === 'Work' ? ' with Projects & Tasks + Team Board enabled (finance hidden)' : ''}. Review and click Apply Change:`,
+          proposal: prop,
+        };
+      }
+    }
+
+    const askedMember = state.teamMembers.find(
+      (m) =>
+        m.toLowerCase() !== 'me' &&
+        new RegExp(`\\b${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(
+          raw
+        )
+    );
+    if (
+      !/\b(add|create)\s+(a\s+)?task\b/i.test(q) &&
+      (/\b(team\s*board|delegat(ed|ion)|waiting\s*on|team\s*tasks|shared\s*board)\b/i.test(
+        q
+      ) ||
+        (Boolean(askedMember) && /\b(working on|tasks|assigned|status|queue)\b/i.test(q)))
+    ) {
+      const boardZone: Zone | undefined = /\b(work|office)\b/i.test(q)
+        ? 'Work'
+        : /\b(projects?|side)\b/i.test(q)
+          ? 'Projects'
+          : strictZone;
+      const scopedProjects = state.projects.filter(
+        (p) => !boardZone || resolveProjectZone(p) === boardZone
+      );
+      const scopedProjIds = new Set(scopedProjects.map((p) => p.id));
+      const boardTasks = state.tasks.filter((t) => {
+        if (t.status === 'Deleted') return false;
+        if (boardZone) {
+          const tz = t.zone ?? state.activeZone;
+          if (tz !== boardZone && !scopedProjIds.has(t.projectId)) return false;
+        }
+        if (askedMember) {
+          return (t.assignee ?? '').toLowerCase() === askedMember.toLowerCase();
+        }
+        return true;
+      });
+      const waitingTasks = boardTasks.filter(
+        (t) =>
+          t.status === 'Todo' &&
+          (t.delegationStatus === 'Waiting On' ||
+            (t.assignee && t.assignee.toLowerCase() !== 'me'))
+      );
+      const activeTasks = boardTasks.filter(
+        (t) =>
+          t.status === 'Todo' &&
+          t.delegationStatus !== 'Waiting On' &&
+          (!t.assignee || t.assignee.toLowerCase() === 'me')
+      );
+      const doneTasks = boardTasks.filter((t) => t.status === 'Completed');
+      const prioritized = [...waitingTasks, ...activeTasks, ...doneTasks].slice(0, 6);
+      const scopeLabel = askedMember
+        ? `${askedMember}${boardZone ? ` (${boardZone})` : ''}`
+        : `${boardZone ?? 'All'} Team Board`;
+      if (prioritized.length === 0) {
+        return {
+          headline: `${scopeLabel} Clear`,
+          text: `No tasks found on ${scopeLabel} yet. Say "Add a task in <Project> assign to <Name> <task title>" to add one.`,
+        };
+      }
+      return {
+        headline: `${scopeLabel} · ${waitingTasks.length} Waiting · ${activeTasks.length} Next Steps`,
+        text: `Team Board snapshot across ${scopedProjects.length} project(s): ${waitingTasks.length} Waiting (Team / Review), ${activeTasks.length} Next Steps, ${doneTasks.length} Completed.`,
+        highlights: prioritized.map((t) => {
+          const p = state.projects.find((pr) => pr.id === t.projectId);
+          const tz = t.zone ?? (p ? resolveProjectZone(p) : 'Work');
+          const statusTxt =
+            t.status === 'Completed'
+              ? 'Completed'
+              : t.delegationStatus === 'Waiting On'
+                ? 'Waiting'
+                : 'Next Steps';
+          return {
+            label: `${tz}${p ? ` · ${p.name}` : ''}`,
+            title: t.title,
+            meta: `${t.assignee ?? 'Me'} · ${statusTxt} · ${t.durationMinutes}m`,
+            tone: (tz === 'Work'
+              ? 'blue'
+              : tz === 'Projects'
+                ? 'emerald'
+                : 'amber') as 'blue' | 'emerald' | 'amber',
+            view: 'startups' as ViewId,
+          };
+        }),
+      };
+    }
+
+    if (
+      /\b(assign|delegate|reassign)\b/i.test(q) &&
+      !/\b(add|create)\s+(a\s+)?task\b/i.test(q)
+    ) {
+      const delInfo = extractDelegationFromText(raw, state.teamMembers);
+      if (delInfo.assignee) {
+        const cleanTaskKw = delInfo.cleanedText
+          .replace(/^(please\s+)?(assign|delegate|reassign)\s+(the\s+)?/i, '')
+          .replace(/\s+task$/i, '')
+          .trim()
+          .toLowerCase();
+        const candidate = state.tasks.find(
+          (t) =>
+            t.status === 'Todo' &&
+            (!strictZone || (t.zone ?? state.activeZone) === strictZone) &&
+            (cleanTaskKw.length >= 3
+              ? t.title.toLowerCase().includes(cleanTaskKw)
+              : false)
+        );
+        if (candidate) {
+          const prop = buildProposalFromActions(
+            `Assign to ${delInfo.assignee}`,
+            [
+              {
+                type: 'UPDATE_TASK',
+                taskId: candidate.id,
+                title: candidate.title,
+                assignee: delInfo.assignee,
+                delegationStatus: delInfo.delegationStatus ?? 'Waiting On',
+                zone: candidate.zone ?? state.activeZone,
+              },
+            ],
+            'startups'
+          );
+          return {
+            headline: `Delegate "${candidate.title}"`,
+            text: `Ready to assign "${candidate.title}" to ${delInfo.assignee} (${delInfo.delegationStatus === 'Waiting On' ? 'Waiting on Team Board' : 'Next Steps'}). Review and apply:`,
+            proposal: prop,
+          };
+        }
+      }
+    }
+
+    // Update existing task duration (e.g. "increase duration for Confirm estate check-in timing to 40 minutes", "make it 45m")
+    const durUpdateMatch = raw.match(
+      /\b(?:increase|change|update|extend|reduce|set|make)\b.*?\b(\d{1,3})\s*(?:m|min|mins|minutes?|hrs?|hours?)\b/i
+    );
+    if (durUpdateMatch && !/\b(add|create|schedule)\s+(a\s+)?(?:new\s+)?(task|event)\b/i.test(q)) {
+      const rawNum = Number(durUpdateMatch[1]);
+      const isHours = /\b(?:hrs?|hours?)\b/i.test(durUpdateMatch[0]);
+      const nextMins = Math.min(480, Math.max(5, isHours ? rawNum * 60 : rawNum));
+      const normQ = q.replace(/[^a-z0-9\s]/g, ' ');
+      const openTasks = state.tasks.filter((t) => t.status === 'Todo');
+      let targetTask = openTasks.find((t) =>
+        normQ.includes(t.title.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim())
+      );
+      if (!targetTask) {
+        // Check words overlap (>=2 matching words)
+        const qWords = new Set(normQ.split(/\s+/).filter((w) => w.length >= 3));
+        let bestScore = 0;
+        for (const t of openTasks) {
+          const tWords = t.title
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length >= 3);
+          const overlap = tWords.filter((w) => qWords.has(w)).length;
+          if (overlap >= 2 && overlap > bestScore) {
+            bestScore = overlap;
+            targetTask = t;
+          }
+        }
+      }
+      if (!targetTask) {
+        // Fall back to most recently mentioned task in conversation history
+        for (const msg of [...conversationHistory].reverse()) {
+          if (msg.proposalId && proposals[msg.proposalId]?.diffs[0]) {
+            const d = proposals[msg.proposalId].diffs[0];
+            targetTask = openTasks.find(
+              (t) =>
+                t.id === d.action.taskId ||
+                t.title.toLowerCase() === d.itemTitle.toLowerCase()
+            );
+            if (targetTask) break;
+          }
+          if (msg.highlights?.length) {
+            targetTask = openTasks.find(
+              (t) => t.title.toLowerCase() === msg.highlights![0].title.toLowerCase()
+            );
+            if (targetTask) break;
+          }
+        }
+      }
+      if (targetTask) {
+        const prop = buildProposalFromActions(
+          `Update Duration: ${targetTask.title}`,
+          [
+            {
+              type: 'UPDATE_TASK',
+              taskId: targetTask.id,
+              title: targetTask.title,
+              durationMinutes: nextMins,
+              zone: targetTask.zone ?? state.activeZone,
+            },
+          ],
+          'dashboard'
+        );
+        return {
+          headline: `Update "${targetTask.title}" to ${nextMins}m`,
+          text: `Ready to update "${targetTask.title}" from ${targetTask.durationMinutes}m to ${nextMins}m. Click Apply Change to save:`,
+          proposal: prop,
+        };
+      }
+    }
 
     // 1. "What should I consider first?" Cross-Zone Prioritization
     if (
@@ -3721,7 +4237,8 @@ export function AiCopilotModal({
           .replace(/^(\/task|add\s+(?:a\s+)?task|create\s+(?:a\s+)?task)\s*/i, '')
           .trim() || 'Follow-up focus item';
 
-      const projRes = resolveProjectEntity(clean, state.projects);
+      const delInfo = extractDelegationFromText(clean, state.teamMembers);
+      const projRes = resolveProjectEntity(delInfo.cleanedText, state.projects);
       if (projRes.ambiguous.length > 1 || (projRes.extractedName && !projRes.matched)) {
         const missingName = projRes.extractedName;
         const candidateOptions = [
@@ -3752,9 +4269,11 @@ export function AiCopilotModal({
             draft_summary: `Task · ${missingName ?? 'Select Project'}`,
             draft_data: {
               log_type: 'project_resolution',
-              title: clean,
-              zone: strictZone ?? 'Projects',
+              title: delInfo.cleanedText,
+              zone: strictZone ?? state.activeZone,
               taskStatus: 'Todo',
+              assignee: delInfo.assignee,
+              delegationStatus: delInfo.delegationStatus,
               missingProjectName: missingName ?? undefined,
             },
             missing_fields: [
@@ -3770,14 +4289,14 @@ export function AiCopilotModal({
         };
       }
 
-      const classified = classifyCaptureCrossZone(clean, state);
+      const classified = classifyCaptureCrossZone(delInfo.cleanedText, state);
       const matchedProj = projRes.matched;
       const targetZone: Zone = matchedProj
         ? resolveProjectZone(matchedProj)
         : strictZone ?? classified?.zone ?? state.activeZone;
 
       const cleanedTaskTitle = matchedProj
-        ? clean
+        ? delInfo.cleanedText
             .replace(
               new RegExp(
                 `\\b(?:in|under|for)\\s+(?:the\\s+)?${matchedProj.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s+project)?\\b`,
@@ -3787,11 +4306,11 @@ export function AiCopilotModal({
             )
             .replace(/^(?:to|:|-)\s*/i, '')
             .replace(/\s+/g, ' ')
-            .trim() || clean
-        : classified?.title ?? clean;
+            .trim() || delInfo.cleanedText
+        : classified?.title ?? delInfo.cleanedText;
 
       const actions: CopilotAction[] =
-        classified?.kind === 'note' && !matchedProj
+        classified?.kind === 'note' && !matchedProj && !delInfo.assignee
           ? [
               {
                 type: 'add_note',
@@ -3810,6 +4329,8 @@ export function AiCopilotModal({
                 projectId: matchedProj?.id ?? classified?.targetProjectId,
                 zone: targetZone,
                 projectTag: matchedProj?.name ?? classified?.projectTag,
+                assignee: delInfo.assignee,
+                delegationStatus: delInfo.delegationStatus,
                 energyRequired: isRecovery
                   ? 'Recovery'
                   : classified?.energyRequired,
@@ -3823,15 +4344,15 @@ export function AiCopilotModal({
             ];
 
       const prop = buildProposalFromActions(
-        classified?.kind === 'note' && !matchedProj
+        classified?.kind === 'note' && !matchedProj && !delInfo.assignee
           ? 'Proposed Note Capture'
           : `Add Task → ${matchedProj ? formatProjectBadge(matchedProj, targetZone) : targetZone}`,
         actions,
-        classified?.kind === 'note' && !matchedProj ? 'notes' : 'dashboard',
+        classified?.kind === 'note' && !matchedProj && !delInfo.assignee ? 'notes' : 'startups',
         [
           {
             id: makeCopilotId('st-route'),
-            description: `Matched ${matchedProj ? formatProjectBadge(matchedProj, targetZone) : targetZone} (${isRecovery ? 'Recovery' : 'Deep Focus'})`,
+            description: `Matched ${matchedProj ? formatProjectBadge(matchedProj, targetZone) : targetZone}${delInfo.assignee ? ` · Assignee: ${delInfo.assignee}` : ''} (${isRecovery ? 'Recovery' : 'Deep Focus'})`,
             zone: targetZone,
             completed: true,
           },
@@ -3840,7 +4361,7 @@ export function AiCopilotModal({
 
       return {
         headline: 'Review Before Saving',
-        text: `Routed to ${matchedProj ? formatProjectBadge(matchedProj, targetZone) : targetZone}. Click Apply Change to save:`,
+        text: `Routed to ${matchedProj ? formatProjectBadge(matchedProj, targetZone) : targetZone}${delInfo.assignee ? ` · Assigned to ${delInfo.assignee}` : ''}. Click Apply Change to save:`,
         proposal: prop,
       };
     }
@@ -4187,19 +4708,28 @@ export function AiCopilotModal({
           endTime: e.endTime,
           zone: e.zone,
         })),
-        projects: state.projects.map((p) => ({
-          id: p.id,
-          name: p.name,
-          zone: resolveProjectZone(p),
-          status: p.status,
-          projectTag: p.projectTag,
-        })),
+        projects: state.projects.map((p) => {
+          const pz = resolveProjectZone(p);
+          return {
+            id: p.id,
+            name: p.name,
+            zone: pz,
+            isOfficeProject: pz === 'Work',
+            status: p.status,
+            slot: p.slot,
+            nextMilestone: p.nextMilestone,
+            projectTag: p.projectTag,
+          };
+        }),
+        teamMembers: state.teamMembers,
         tasks: sysCtx.allPendingTasks.map((t) => ({
           id: t.id,
           title: t.title,
           projectId: t.projectId,
           zone: t.zone,
           projectTag: t.projectTag,
+          assignee: t.assignee ?? 'Me',
+          delegationStatus: t.delegationStatus ?? 'Actionable',
           priority: t.priority,
           durationMinutes: t.durationMinutes,
           dueDate: t.dueDate,
@@ -4272,7 +4802,8 @@ CORE BEHAVIOR:
    - Goal breakdown ("Break down ... into tasks"): include "breakdown_tasks": [{ "id": "bd_1", "title": "...", "durationMinutes": 30, "energyLabel": "High focus | Medium | Low energy", "zone": "Projects | Work | Personal", "selected": true }]
    - Overdue cleanup ("Clean up my overdue tasks"): include "triage_items": [{ "id": "<real_task_id>", "title": "...", "zone": "...", "dueDate": "...", "decision": "do_today | reschedule | drop" }]
    - Trade-off / strategic choice ("Should I spend this weekend..." / "or resting"): YOU MUST return "decision_card": { "recommendation": "Direct recommendation sentence", "factors": ["Data point 1", "Data point 2"], "tradeOffs": { "gain": "What you gain", "slip": "What slips" }, "options": [{ "id": "opt_1", "label": "Primary button label", "summary": "...", "actions": [...] }, { "id": "opt_2", "label": "Alternative button label", "summary": "...", "actions": [...] }] } (and keep "highlights": [] so the Decision Card is the primary focus).
-   - Concrete mutations: include "proposed_actions" using CREATE_EVENT, UPDATE_EVENT, DELETE_EVENT, CREATE_TASK (include exact "projectId" & "projectTag", and "taskStatus": "Parked" when user asks to park/backlog/save for later), PARK_TASK, UNPARK_SCHEDULE_TASK, PARK_PROJECT, CREATE_PROJECT_AND_TASK, LOG_TIME, LOG_HABIT, COMPLETE_TASK, BULK_UPDATE_TASKS, SAFE_DELETE_TASKS, ADD_SPACE_ITEMS, LOG_EXPENSE.
+   - WORK OFFICE PROJECTS & TEAM BOARD: Work zone includes Office Projects ("zone": "Work", "isOfficeProject": true) and a shared Team Board ("assignee" + "delegationStatus": "Actionable" | "Waiting On"). NEVER add, calculate, or mention revenue, MRR, expenses, profit, or startup finances for Work Office Projects.
+   - Concrete mutations: include "proposed_actions" using CREATE_EVENT, UPDATE_EVENT, DELETE_EVENT, CREATE_PROJECT (for creating Work Office Projects with "zone": "Work" or Projects with "zone": "Projects"), CREATE_TASK (include exact "projectId" & "projectTag", optional "assignee" from teamMembers & "delegationStatus": "Actionable" | "Waiting On", and "taskStatus": "Parked" when user asks to park/backlog/save for later), UPDATE_TASK (ALWAYS include real "taskId" & "title" from workspaceSnapshot.tasks + any updated fields: "durationMinutes", "priority", "energy", "date", "assignee", "delegationStatus", or "taskStatus"), PARK_TASK, UNPARK_SCHEDULE_TASK, PARK_PROJECT, CREATE_PROJECT_AND_TASK, LOG_TIME, LOG_HABIT, COMPLETE_TASK, BULK_UPDATE_TASKS, SAFE_DELETE_TASKS, ADD_SPACE_ITEMS, LOG_EXPENSE.
    - STRICT PROJECT RESOLUTION: ALWAYS match "projectId" & "projectTag" from workspaceSnapshot.projects (even if status is Parked). NEVER silently fall back to Readymadefiles or another project! If the user asks to add a task to a project not in workspaceSnapshot.projects, return "clarification_prompt" with "log_type": "project_resolution" and options including "+ Create '<Name>'" + existing projects.
    - EXPLICIT PARK COMMANDS: When user says "lets park this" / "park <project>", YOU MUST emit a PARK_PROJECT action in "proposed_actions" — never claim something was parked in prose without an action!
 7. HIGHLIGHT CARDS: EVERY highlight object MUST use these exact 4 fields:
@@ -4463,6 +4994,7 @@ ${JSON.stringify(workspaceSnapshot)}`;
 
           if (promptProjCheck.matched && rawActions.length > 0) {
             const exactProj = promptProjCheck.matched;
+            const promptDeleg = extractDelegationFromText(trimmed, state.teamMembers);
             rawActions = rawActions.map((act) => {
               const k = act.actionType || act.type || '';
               if (
@@ -4476,6 +5008,12 @@ ${JSON.stringify(workspaceSnapshot)}`;
                   projectId: exactProj.id,
                   projectTag: exactProj.name,
                   zone: resolveProjectZone(exactProj),
+                  ...(promptDeleg.assignee && !act.assignee
+                    ? { assignee: promptDeleg.assignee }
+                    : {}),
+                  ...(promptDeleg.delegationStatus && !act.delegationStatus
+                    ? { delegationStatus: promptDeleg.delegationStatus }
+                    : {}),
                   ...( /\b(park|someday|later|backlog)\b/i.test(trimmed) && !act.taskStatus
                     ? { taskStatus: 'Parked' as const }
                     : {}),

@@ -8,6 +8,8 @@ import {
   PILLARS,
   PROJECT_STATUSES,
   type AppMode,
+  type BoardStatusColor,
+  type BoardStatusColumn,
   type CustomBrandGroup,
   type FinanceBucket,
   type Pillar,
@@ -32,6 +34,13 @@ import {
   unlockAudioContext,
 } from '../utils/soundEffects';
 import { formatTime12h } from '../utils/timeFormat';
+import {
+  BOARD_STATUS_COLOR_OPTIONS,
+  getBoardStatusStyle,
+  getProjectStatusStyle,
+  resolveBoardStatuses,
+} from '../utils/statusStyles';
+import { SingleTimeDropdown } from './ScheduleSlotPicker';
 
 function ToggleSwitch({
   checked,
@@ -113,6 +122,9 @@ export function SettingsView({
     removePriorityLevel,
     addDropdownOption,
     removeDropdownOption,
+    addBoardStatus,
+    renameBoardStatus,
+    removeBoardStatus,
     updateSpaceStatusOptions,
     addBankAccount,
     updateBankAccount,
@@ -176,6 +188,11 @@ export function SettingsView({
     state.spaces[0]?.id ?? 'space-wishlist-movies'
   );
   const [newSpaceStatusInput, setNewSpaceStatusInput] = useState('');
+  const [newBoardStatusLabel, setNewBoardStatusLabel] = useState('');
+  const [newBoardStatusColor, setNewBoardStatusColor] =
+    useState<BoardStatusColor>('violet');
+  const [newBoardStatusKind, setNewBoardStatusKind] =
+    useState<BoardStatusColumn['kind']>('custom');
 
   const [newBankLabel, setNewBankLabel] = useState('');
   const [newBankName, setNewBankName] = useState('');
@@ -438,7 +455,7 @@ export function SettingsView({
                                 e.target.value as ProjectStatus
                               )
                             }
-                            className="rounded-full border border-[#E5E7E0] bg-[#FAFBF8] px-3 py-1 text-[11.5px] font-medium"
+                            className={`rounded-full border px-3 py-1 text-[11.5px] font-semibold ${getProjectStatusStyle(p.status).selectClass}`}
                           >
                             {PROJECT_STATUSES.map((st) => (
                               <option key={st} value={st}>
@@ -571,6 +588,162 @@ export function SettingsView({
                   </div>
                 </section>
               </div>
+
+              {/* TASK & TEAM BOARD STATUSES (Rename & Add) */}
+              {(() => {
+                const boardCols = resolveBoardStatuses(state);
+                return (
+                  <section className="rounded-[20px] border border-[#E5E7E0] bg-white p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-[14.5px] font-semibold text-[#18191B]">
+                          Team Board &amp; Task Statuses ({boardCols.length})
+                        </h2>
+                        <p className="mt-0.5 text-[12px] text-[#6C6E68]">
+                          Rename or add columns for your Shared Team Task Board (&quot;Next Steps&quot;, &quot;Waiting&quot;, etc.).
+                        </p>
+                      </div>
+                    </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!newBoardStatusLabel.trim()) return;
+                        addBoardStatus(
+                          newBoardStatusLabel,
+                          newBoardStatusColor,
+                          newBoardStatusKind
+                        );
+                        setNewBoardStatusLabel('');
+                        flash('Added board status column.');
+                      }}
+                      className="mt-3 flex flex-wrap gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={newBoardStatusLabel}
+                        onChange={(e) => setNewBoardStatusLabel(e.target.value)}
+                        placeholder="New status name (e.g. In Review, QA)..."
+                        className="min-w-[180px] flex-1 rounded-full border border-[#E5E7E0] bg-[#FAFBF8] px-3.5 py-1.5 text-[12.5px]"
+                      />
+                      <select
+                        aria-label="New status color"
+                        value={newBoardStatusColor}
+                        onChange={(e) =>
+                          setNewBoardStatusColor(e.target.value as BoardStatusColor)
+                        }
+                        className="rounded-full border border-[#E5E7E0] bg-white px-3 py-1.5 text-[12px]"
+                      >
+                        {BOARD_STATUS_COLOR_OPTIONS.map((c) => (
+                          <option key={c.value} value={c.value}>
+                            Color: {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label="New status behavior"
+                        value={newBoardStatusKind}
+                        onChange={(e) =>
+                          setNewBoardStatusKind(
+                            e.target.value as BoardStatusColumn['kind']
+                          )
+                        }
+                        className="rounded-full border border-[#E5E7E0] bg-white px-3 py-1.5 text-[12px]"
+                      >
+                        <option value="custom">Board Column</option>
+                        <option value="waiting">Waiting on Team</option>
+                        <option value="active">Active Queue</option>
+                      </select>
+                      <button
+                        type="submit"
+                        className="rounded-full bg-[#18191B] px-4 py-1.5 text-[12px] font-medium text-white"
+                      >
+                        + Add Status
+                      </button>
+                    </form>
+
+                    <div className="mt-4 divide-y divide-[#F3F4EE] rounded-2xl border border-[#EAECE5]">
+                      {boardCols.map((col) => {
+                        const style = getBoardStatusStyle(col.color);
+                        const canDelete =
+                          boardCols.length > 2 &&
+                          !(
+                            col.kind === 'done' &&
+                            boardCols.filter((c) => c.kind === 'done').length <= 1
+                          ) &&
+                          !(
+                            col.kind === 'active' &&
+                            boardCols.filter((c) => c.kind === 'active').length <= 1
+                          );
+                        return (
+                          <div
+                            key={col.id}
+                            className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5"
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: style.dotColor }}
+                              />
+                              <input
+                                type="text"
+                                aria-label={`Rename status ${col.label}`}
+                                value={col.label}
+                                onChange={(e) =>
+                                  renameBoardStatus(col.id, e.target.value)
+                                }
+                                className="min-w-[160px] flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-[12.5px] font-medium text-[#18191B] hover:border-[#E5E7E0] focus:border-[#4F46E5] focus:bg-white focus:outline-none"
+                              />
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium ${style.pillClass}`}>
+                                {col.kind === 'waiting'
+                                  ? 'Waiting'
+                                  : col.kind === 'done'
+                                    ? 'Done'
+                                    : col.kind === 'active'
+                                      ? 'In Queue'
+                                      : 'Custom'}
+                              </span>
+                              <select
+                                aria-label={`Color for ${col.label}`}
+                                value={col.color}
+                                onChange={(e) =>
+                                  renameBoardStatus(
+                                    col.id,
+                                    col.label,
+                                    e.target.value as BoardStatusColor
+                                  )
+                                }
+                                className="rounded-full border border-[#E5E7E0] bg-white px-2.5 py-1 text-[11.5px]"
+                              >
+                                {BOARD_STATUS_COLOR_OPTIONS.map((c) => (
+                                  <option key={c.value} value={c.value}>
+                                    {c.label}
+                                  </option>
+                                ))}
+                              </select>
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    removeBoardStatus(col.id);
+                                    flash(`Removed status "${col.label}".`);
+                                  }}
+                                  aria-label={`Remove status ${col.label}`}
+                                  className="rounded-full border border-[#E5E7E0] bg-white p-1 text-[#8C8E87] hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <TrashIcon className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })()}
 
               {/* ALL APP DROPDOWNS: VAULT, BILLS & SPACES */}
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -2307,10 +2480,10 @@ export function SettingsView({
                   placeholder="Event title (e.g. Evening Walk, Standup)..."
                   className="min-w-[200px] flex-1 rounded-full border border-[#E5E7E0] bg-[#FAFBF8] px-4 py-2 text-[13px]"
                 />
-                <input
-                  type="time"
+                <SingleTimeDropdown
                   value={anchorTime}
-                  onChange={(e) => setAnchorTime(e.target.value)}
+                  onChange={setAnchorTime}
+                  ariaLabel="Daily event time"
                   className="rounded-full border border-[#E5E7E0] bg-white px-3.5 py-2 text-[13px] tabular-nums"
                 />
                 <select

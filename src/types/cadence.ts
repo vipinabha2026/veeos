@@ -123,6 +123,7 @@ export interface Task {
   status: 'Todo' | 'Parked' | 'Completed' | 'Deleted';
   assignee?: string;
   delegationStatus?: 'Actionable' | 'Waiting On';
+  boardStatus?: string;
   deferredToSunday?: boolean;
   recurrenceRule?: 'Daily' | 'Weekdays' | 'Weekly' | 'Monthly';
   recurrenceLabel?: string;
@@ -335,6 +336,9 @@ export interface WishlistItem {
   priority: 'High' | 'Medium' | 'Low';
   note: string;
   purchased: boolean;
+  goalStatus?: 'Saving' | 'Target Funded' | 'Purchased';
+  targetDate?: string;
+  checklist?: SpaceChecklistItem[];
 }
 
 export interface CalendarReminder {
@@ -768,6 +772,7 @@ export interface CadenceState {
   teamMembers: string[];
   priorityLevels: string[];
   taskStatuses: string[];
+  boardStatuses?: BoardStatusColumn[];
   vaultCredentialCategories: string[];
   vaultDocumentCategories: string[];
   billCategories: string[];
@@ -783,6 +788,42 @@ export const DEFAULT_PRIORITY_LEVELS: string[] = [
   'High',
   'Medium',
   'Low',
+];
+
+export type BoardStatusColor =
+  | 'amber'
+  | 'blue'
+  | 'emerald'
+  | 'violet'
+  | 'rose'
+  | 'slate';
+
+export interface BoardStatusColumn {
+  id: string;
+  label: string;
+  color: BoardStatusColor;
+  kind: 'waiting' | 'active' | 'done' | 'custom';
+}
+
+export const DEFAULT_BOARD_STATUSES: BoardStatusColumn[] = [
+  {
+    id: 'Waiting On',
+    label: 'Waiting (Team / Review)',
+    color: 'amber',
+    kind: 'waiting',
+  },
+  {
+    id: 'Actionable',
+    label: 'Next Steps (In Progress)',
+    color: 'blue',
+    kind: 'active',
+  },
+  {
+    id: 'Completed',
+    label: 'Completed',
+    color: 'emerald',
+    kind: 'done',
+  },
 ];
 
 export const DEFAULT_TASK_STATUSES: string[] = ['Next Steps', 'Waiting'];

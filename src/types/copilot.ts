@@ -4,6 +4,7 @@ import type {
   EnergyLevel,
   EnergyRequired,
   FinanceBucket,
+  PriorityLevel,
   ProjectStatus,
   Task,
   ViewId,
@@ -50,6 +51,8 @@ export interface CopilotAction {
     | 'PARK_TASK'
     | 'UNPARK_SCHEDULE_TASK'
     | 'PARK_PROJECT'
+    | 'CREATE_PROJECT'
+    | 'UPDATE_TASK'
     | 'CREATE_PROJECT_AND_TASK';
   id?: string;
   actionType?: string;
@@ -68,7 +71,11 @@ export interface CopilotAction {
   projectTag?: string;
   projectName?: string;
   projectStatus?: ProjectStatus;
+  slot?: string;
+  assignee?: string;
+  delegationStatus?: 'Actionable' | 'Waiting On';
   taskStatus?: Task['status'];
+  priority?: PriorityLevel;
   energyRequired?: EnergyRequired;
   energy?: EnergyLevel;
   durationMinutes?: number;

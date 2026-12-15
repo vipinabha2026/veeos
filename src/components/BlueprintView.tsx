@@ -10,6 +10,7 @@ import {
   selectProjectsForZone,
 } from '../utils/zoneFirewall';
 import { formatTimeRangeText12h } from '../utils/timeFormat';
+import { TimeRangeDropdown } from './ScheduleSlotPicker';
 
 const COLUMNS: { id: BlueprintColumn; title: string; subtitle: string }[] = [
   {
@@ -304,13 +305,9 @@ export function BlueprintView() {
                     onSubmit={(e) => handleAddBlock(e, col.id)}
                     className="space-y-2"
                   >
-                    <input
-                      type="text"
-                      value={newTime}
-                      onChange={(e) => setNewTime(e.target.value)}
-                      placeholder="Time range (e.g. 7:00 – 8:00 AM)"
-                      required
-                      className="w-full rounded border border-[#E5E7EB] bg-[#FAFAFA] px-2.5 py-1 text-[12px] text-[#111827] focus:border-[#059669] focus:bg-white focus:outline-none"
+                    <TimeRangeDropdown
+                      value={newTime || '7:00 AM – 8:00 AM'}
+                      onChange={setNewTime}
                     />
                     <input
                       type="text"
@@ -369,6 +366,7 @@ export function BlueprintView() {
                     type="button"
                     onClick={() => {
                       setAddingColumn(col.id);
+                      setNewTime('7:00 AM – 8:00 AM');
                       setNewProjectId(activeProjects[0]?.id ?? '');
                     }}
                     className="w-full rounded-md py-1 text-center text-[12px] font-medium text-[#6B7280] transition-colors hover:bg-[#F9FAFB] hover:text-[#111827]"

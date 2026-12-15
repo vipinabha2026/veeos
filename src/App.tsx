@@ -26,13 +26,34 @@ import { VaultView } from './components/VaultView';
 import { WeeklyResetView } from './components/WeeklyResetView';
 import { AuthProvider } from './context/AuthContext';
 import { CadenceProvider, useCadence } from './context/CadenceContext';
+import { MODE_ALLOWED_VIEWS, PARTNER_ALLOWED_VIEWS } from './components/TopHeader';
+import { zoneToAppMode } from './utils/zoneFirewall';
 import type { ViewId } from './types/cadence';
 
 const SIDEBAR_PREF_KEY = 'cadence_sidebar_pref_v1';
+const ACTIVE_VIEW_STORAGE_KEY = 'veeos_active_view_v1';
+
+function readInitialView(): ViewId {
+  try {
+    const rawHash = window.location.hash.replace(/^#/, '');
+    const hash = (rawHash === 'career' ? 'startups' : rawHash) as ViewId;
+    if (MODE_ALLOWED_VIEWS.all.includes(hash)) {
+      return hash;
+    }
+    const rawSaved = localStorage.getItem(ACTIVE_VIEW_STORAGE_KEY);
+    const saved = (rawSaved === 'career' ? 'startups' : rawSaved) as ViewId | null;
+    if (saved && MODE_ALLOWED_VIEWS.all.includes(saved)) {
+      return saved;
+    }
+  } catch {
+    // ignore
+  }
+  return 'dashboard';
+}
 
 function CadenceShell() {
   const { state, activeSprintTaskId } = useCadence();
-  const [activeView, setActiveView] = useState<ViewId>('dashboard');
+  const [rawActiveView, setRawActiveView] = useState<ViewId>(readInitialView);
   const [searchOpen, setSearchOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [omniOpen, setOmniOpen] = useState(false);
@@ -44,9 +65,17 @@ function CadenceShell() {
   const [openTaskModalFromShortcut, setOpenTaskModalFromShortcut] =
     useState(false);
 
+  const allowedViews = state.partnerMode
+    ? PARTNER_ALLOWED_VIEWS
+    : MODE_ALLOWED_VIEWS[zoneToAppMode(state.activeZone)];
+  const activeView: ViewId = allowedViews.includes(rawActiveView)
+    ? rawActiveView
+    : 'dashboard';
+  const setActiveView = setRawActiveView;
+
   const handleSelectView = (view: ViewId) => {
     setSettingsSection(undefined);
-    setActiveView(view);
+    setRawActiveView(view);
   };
 
   const [sidebarMode, setSidebarMode] = useState<SidebarDisplayMode>(() => {
@@ -119,6 +148,15 @@ function CadenceShell() {
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    try {
+      localStorage.setItem(ACTIVE_VIEW_STORAGE_KEY, activeView);
+      const nextHash = `#${activeView}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, '', nextHash);
+      }
+    } catch {
+      // ignore
+    }
   }, [activeView]);
 
   const desktopPaddingPx =

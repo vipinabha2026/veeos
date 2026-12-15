@@ -29,6 +29,12 @@ import {
   unlockAudioContext,
 } from '../utils/soundEffects';
 import { formatTime12h } from '../utils/timeFormat';
+import {
+  getBoardStatusStyle,
+  getTaskBoardColumnId,
+  resolveBoardStatuses,
+} from '../utils/statusStyles';
+import { SingleTimeDropdown } from './ScheduleSlotPicker';
 import { isTaskSnoozedRecently } from '../utils/aiIntelligence';
 import {
   collectProjectTagsForProjects,
@@ -204,6 +210,11 @@ export function DashboardView({
     [state.projects]
   );
 
+  const workProjects = useMemo(
+    () => selectProjectsForZone(state.projects, 'Work'),
+    [state.projects]
+  );
+
   const projectTags = useMemo(
     () => collectProjectTagsForProjects(state.projects),
     [state.projects]
@@ -360,6 +371,8 @@ export function DashboardView({
   const [taskDelegationStatus, setTaskDelegationStatus] = useState<
     'Actionable' | 'Waiting On'
   >('Actionable');
+  const [taskBoardStatusId, setTaskBoardStatusId] = useState<string>('');
+  const boardColumns = useMemo(() => resolveBoardStatuses(state), [state]);
   const [inlineNewProjOpen, setInlineNewProjOpen] = useState(false);
   const [inlineProjName, setInlineProjName] = useState('');
   const [inlineProjPillar, setInlineProjPillar] = useState<Pillar>('Startup Sprints');
@@ -528,6 +541,9 @@ export function DashboardView({
     e.preventDefault();
     const pid = effectiveTaskProjectId;
     if (!taskTitle.trim()) return;
+    const pickedCol = taskBoardStatusId
+      ? boardColumns.find((c) => c.id === taskBoardStatusId)
+      : undefined;
     addTask({
       title: taskTitle,
       projectId: pid,
@@ -535,12 +551,18 @@ export function DashboardView({
       priority: taskPriority,
       durationMinutes: taskMinutes,
       assignee: taskAssignee.trim() || 'Me',
-      delegationStatus: taskDelegationStatus,
+      delegationStatus: pickedCol
+        ? pickedCol.kind === 'waiting'
+          ? 'Waiting On'
+          : 'Actionable'
+        : taskDelegationStatus,
+      boardStatus: taskBoardStatusId || undefined,
     });
     setTaskTitle('');
     setTaskAssignee('Me');
     setTaskPriority('Medium');
     setTaskDelegationStatus('Actionable');
+    setTaskBoardStatusId('');
     closeTaskModal();
   };
 
@@ -613,11 +635,14 @@ export function DashboardView({
 
   const currentMeta = MODE_META[mode];
 
-  const openDeliverablesCount = state.proDeliverables.filter(
-    (d) => d.status !== 'Done'
+  const activeWorkProjectsCount = workProjects.filter(
+    (p) => p.status === 'Active'
   ).length;
-  const atRiskDeliverablesCount = state.proDeliverables.filter(
-    (d) => d.status === 'At Risk'
+  const waitingWorkTeamCount = state.tasks.filter(
+    (t) =>
+      (t.zone ?? 'Personal') === 'Work' &&
+      t.status === 'Todo' &&
+      t.delegationStatus === 'Waiting On'
   ).length;
   const totalStartupBurn = startups.reduce(
     (s, st) => s + (st.monthlyBurn ?? 0),
@@ -1434,8 +1459,16 @@ export function DashboardView({
                                 </button>
                               );
                             })()}
-                            {((task.assignee && task.assignee !== 'Me') ||
-                              task.delegationStatus === 'Waiting On') && (
+                            {(() => {
+                              const colId = getTaskBoardColumnId(task, boardColumns);
+                              const matchedCol = boardColumns.find((c) => c.id === colId);
+                              const showChip =
+                                (task.assignee && task.assignee !== 'Me') ||
+                                task.delegationStatus === 'Waiting On' ||
+                                matchedCol?.kind === 'custom';
+                              if (!showChip) return null;
+                              const style = getBoardStatusStyle(matchedCol?.color ?? 'amber');
+                              return (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1447,17 +1480,15 @@ export function DashboardView({
                                         : 'Waiting On',
                                   })
                                 }
-                                title="Click to switch Next Steps / Waiting"
-                                className={`rounded-full px-2 py-0.2 text-[10px] font-medium ${
-                                  task.delegationStatus === 'Waiting On'
-                                    ? 'bg-[#FFFBEB] text-[#92400E] ring-1 ring-[#FDE68A]'
-                                    : 'bg-[#ECFDF5] text-[#065F46] ring-1 ring-[#A7F3D0]'
-                                }`}
+                                title="Click to switch status"
+                                className={`rounded-full border px-2 py-0.2 text-[10px] font-medium ${style.pillClass}`}
                               >
                                 {task.assignee ?? 'Me'} ·{' '}
-                                {formatDelegationLabel(task.delegationStatus)}
+                                {matchedCol?.label ??
+                                  formatDelegationLabel(task.delegationStatus)}
                               </button>
-                            )}
+                              );
+                            })()}
                             {isSnoozed && (
                               <button
                                 type="button"
@@ -1775,40 +1806,57 @@ export function DashboardView({
             </AnimatePresence>
           </section>
 
-          {/* Active Side Startups (or Core Job / Shared Trip depending on mode) */}
+          {/* Active Office Projects / Active Side Startups / Shared Trip */}
           {!isPartner && mode === 'office' ? (
             <section className="rounded-[20px] border border-[#E5E7E0] bg-white p-5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-[14.5px] font-semibold tracking-[-0.02em] text-[#18191B]">
-                  Work Deadlines
-                </h2>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[14.5px] font-semibold tracking-[-0.02em] text-[#18191B]">
+                    Office Projects
+                  </h2>
+                  <p className="text-[11.5px] text-[#6C6E68] tabular-nums">
+                    {activeWorkProjectsCount} active · {waitingWorkTeamCount} waiting on team
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => onNavigate('career')}
+                  onClick={() => onNavigate('startups')}
                   className="rounded-full border border-[#E5E7E0] bg-[#FAFBF8] px-3 py-1 text-[11.5px] font-medium text-[#18191B] hover:bg-[#F3F4EE]"
                 >
-                  Open Work
+                  Open Board
                 </button>
               </div>
               <div className="mt-3 space-y-2.5">
-                {state.proDeliverables.map((d) => (
-                  <div
-                    key={d.id}
-                    className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[13px] font-medium text-[#18191B]">
-                        {d.title}
-                      </span>
-                      <span className="shrink-0 rounded-full border border-[#E5E7E0] bg-white px-2 py-0.5 text-[10.5px] font-medium text-[#4F46E5]">
-                        {d.status}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-[11.5px] text-[#6C6E68] tabular-nums">
-                      {d.stakeholder} · Due {d.dueDate} · {d.progressPct}%
-                    </div>
-                  </div>
-                ))}
+                {workProjects
+                  .filter((p) => p.status === 'Active')
+                  .map((wp) => {
+                    const wpOpenTasks = state.tasks.filter(
+                      (t) => t.projectId === wp.id && t.status === 'Todo'
+                    ).length;
+                    return (
+                      <div
+                        key={wp.id}
+                        className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[13px] font-medium text-[#18191B]">
+                            {wp.name}
+                          </span>
+                          <span className="shrink-0 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1E40AF] tabular-nums">
+                            {wpOpenTasks} open
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[11.5px] text-[#6C6E68]">
+                          {wp.slot} · Next: {wp.nextMilestone}
+                        </div>
+                      </div>
+                    );
+                  })}
+                {workProjects.filter((p) => p.status === 'Active').length === 0 && (
+                  <p className="rounded-xl border border-dashed border-[#E5E7EB] px-3 py-4 text-center text-[12px] text-[#6B7280]">
+                    No active office projects yet. Click Open Board to add one.
+                  </p>
+                )}
               </div>
             </section>
           ) : !isPartner && (mode === 'all' || mode === 'startup') ? (
@@ -1952,14 +2000,14 @@ export function DashboardView({
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-[14.5px] font-semibold tracking-[-0.02em] text-[#18191B]">
               {!isPartner && mode === 'office'
-                ? 'Work Progress & Deadlines'
+                ? 'Work Summary & Office Projects'
                 : !isPartner && mode === 'startup'
                   ? 'Project Income & Quick Notes'
                   : 'Financial Summary, Charts & Notes'}
             </h2>
             <span className="text-[12px] text-[#6C6E68] tabular-nums">
               {!isPartner && mode === 'office'
-                ? `Open Deadlines: ${openDeliverablesCount} · Needs Attention: ${atRiskDeliverablesCount} · Today: ${visibleTodoTasks.length}`
+                ? `Office Projects: ${activeWorkProjectsCount} · Waiting on Team: ${waitingWorkTeamCount} · Today: ${visibleTodoTasks.length}`
                 : !isPartner && mode === 'startup'
                   ? `Monthly Income: ${formatMoney(totalStartupMrr, state.currency)} · Monthly Expenses: ${formatMoney(totalStartupBurn, state.currency)}`
                   : `Net Worth: ${formatMoney(netWorth, state.currency)} · Monthly Balance: ${
@@ -1984,32 +2032,32 @@ export function DashboardView({
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <button
                   type="button"
-                  onClick={() => onNavigate('career')}
+                  onClick={() => onNavigate('startups')}
                   className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] p-5 text-left hover:bg-white"
                 >
                   <div className="text-[12px] font-medium text-[#6B7280]">
-                    Open Work Deadlines
+                    Active Office Projects
                   </div>
                   <div className="mt-2 text-2xl font-semibold text-[#111827] tabular-nums">
-                    {openDeliverablesCount}
+                    {activeWorkProjectsCount}
                   </div>
                   <div className="mt-1 text-[11.5px] text-[#1D4ED8]">
-                    Work &amp; Career
+                    Office Projects &amp; Tasks
                   </div>
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNavigate('career')}
+                  onClick={() => onNavigate('startups')}
                   className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] p-5 text-left hover:bg-white"
                 >
                   <div className="text-[12px] font-medium text-[#6B7280]">
-                    Needs Attention
+                    Waiting on Team
                   </div>
                   <div className="mt-2 text-2xl font-semibold text-[#111827] tabular-nums">
-                    {atRiskDeliverablesCount}
+                    {waitingWorkTeamCount}
                   </div>
                   <div className="mt-1 text-[11.5px] text-[#E11D48]">
-                    Follow up with team
+                    Open Team Board
                   </div>
                 </button>
                 <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] p-5 text-left">
@@ -2020,7 +2068,7 @@ export function DashboardView({
                     {visibleTodoTasks.length}
                   </div>
                   <div className="mt-1 text-[11.5px] text-[#059669]">
-                    Work &amp; Career only
+                    Work tasks only
                   </div>
                 </div>
                 <button
@@ -3038,16 +3086,29 @@ export function DashboardView({
                 Task Status
               </label>
               <select
-                value={taskDelegationStatus}
-                onChange={(e) =>
-                  setTaskDelegationStatus(
-                    e.target.value as 'Actionable' | 'Waiting On'
-                  )
+                value={
+                  taskBoardStatusId ||
+                  (taskDelegationStatus === 'Waiting On'
+                    ? boardColumns.find((c) => c.kind === 'waiting')?.id ?? 'Waiting On'
+                    : boardColumns.find((c) => c.kind === 'active')?.id ?? 'Actionable')
                 }
+                onChange={(e) => {
+                  const pickedId = e.target.value;
+                  setTaskBoardStatusId(pickedId);
+                  const col = boardColumns.find((c) => c.id === pickedId);
+                  setTaskDelegationStatus(
+                    col?.kind === 'waiting' ? 'Waiting On' : 'Actionable'
+                  );
+                }}
                 className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-[12.5px]"
               >
-                <option value="Actionable">Next Steps</option>
-                <option value="Waiting On">Waiting</option>
+                {boardColumns
+                  .filter((c) => c.kind !== 'done')
+                  .map((col) => (
+                    <option key={col.id} value={col.id}>
+                      {col.label}
+                    </option>
+                  ))}
               </select>
             </div>
           </div>
@@ -3212,10 +3273,10 @@ export function DashboardView({
             <label className="block text-[12px] font-medium text-[#334155]">
               Daily Time
             </label>
-            <input
-              type="time"
+            <SingleTimeDropdown
               value={newAnchorTime}
-              onChange={(e) => setNewAnchorTime(e.target.value)}
+              onChange={setNewAnchorTime}
+              ariaLabel="Daily recurring event time"
               className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-[13px] tabular-nums"
             />
           </div>

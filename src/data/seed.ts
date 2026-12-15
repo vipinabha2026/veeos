@@ -1,5 +1,6 @@
 import {
   DEFAULT_BILL_CATEGORIES,
+  DEFAULT_BOARD_STATUSES,
   DEFAULT_PRIORITY_LEVELS,
   DEFAULT_TASK_STATUSES,
   DEFAULT_TEAM_MEMBERS,
@@ -1524,6 +1525,54 @@ export function createSeedState(): CadenceState {
         },
         statusOptions: ['On Schedule', 'Due Today', 'Needs Care', 'Done'],
       },
+      {
+        id: 'space-health-wellness',
+        name: 'Health & Wellness',
+        description:
+          'Annual checkups, dental/eye visits, prescriptions, and fitness habits.',
+        accentColor: '#0891B2',
+        enabled: true,
+        fields: {
+          status: true,
+          cost: true,
+          contact: true,
+          dueDate: true,
+          notes: true,
+        },
+        statusOptions: ['Scheduled', 'Due Soon', 'Active', 'Completed'],
+      },
+      {
+        id: 'space-vehicle-commute',
+        name: 'Vehicle & Commute',
+        description:
+          'Car/bike servicing, insurance renewals, PUC expiry, and FASTag logs.',
+        accentColor: '#4F46E5',
+        enabled: true,
+        fields: {
+          status: true,
+          cost: true,
+          contact: true,
+          dueDate: true,
+          notes: true,
+        },
+        statusOptions: ['Up to Date', 'Due Soon', 'In Service', 'Renewed'],
+      },
+      {
+        id: 'space-cooking-groceries',
+        name: 'Cooking & Groceries',
+        description:
+          'Morning meal prep rotation, weekly pantry restocks, and go-to recipes.',
+        accentColor: '#F59E0B',
+        enabled: true,
+        fields: {
+          status: true,
+          cost: true,
+          contact: true,
+          dueDate: true,
+          notes: true,
+        },
+        statusOptions: ['To Buy', 'Prepping', 'Stocked', 'Active', 'Done'],
+      },
     ],
     spaceEntries: [
       {
@@ -1635,6 +1684,111 @@ export function createSeedState(): CadenceState {
           {
             id: 'grd-3',
             text: 'Add vermicompost & liquid seaweed feed (Sunday)',
+            done: false,
+          },
+        ],
+      },
+      {
+        id: 'se-8',
+        spaceId: 'space-health-wellness',
+        title: 'Annual Health Checkup & Blood Panel',
+        status: 'Scheduled',
+        cost: 3500,
+        contactName: 'Dr. Lal PathLabs',
+        dueDate: 'Every 6 months',
+        notes: 'Full preventive blood work + annual dental & vision check.',
+        checklist: [
+          {
+            id: 'hlth-1',
+            text: 'Fasting blood sugar & lipid profile',
+            done: false,
+          },
+          {
+            id: 'hlth-2',
+            text: 'Vitamin D & B12 panel',
+            done: false,
+          },
+          {
+            id: 'hlth-3',
+            text: 'Annual dental & eye checkup',
+            done: false,
+          },
+        ],
+      },
+      {
+        id: 'se-9',
+        spaceId: 'space-vehicle-commute',
+        title: 'Car Periodic Service & PUC Renewal',
+        status: 'Up to Date',
+        cost: 6500,
+        contactName: 'Authorized Service Center',
+        dueDate: '2027-01-15',
+        notes: 'Periodic maintenance, PUC validity & tyre alignment check.',
+        checklist: [
+          {
+            id: 'veh-1',
+            text: 'Engine oil & filter change',
+            done: false,
+          },
+          {
+            id: 'veh-2',
+            text: '6-month PUC certificate renewal',
+            done: false,
+          },
+          {
+            id: 'veh-3',
+            text: 'Check tyre pressure & wheel alignment',
+            done: false,
+          },
+        ],
+      },
+      {
+        id: 'se-10',
+        spaceId: 'space-cooking-groceries',
+        title: 'Weekly Fresh Produce & Dairy Restock',
+        status: 'To Buy',
+        cost: 2200,
+        dueDate: 'Every Sunday',
+        notes: 'Weekly fresh produce, dairy & whole-grain staples.',
+        checklist: [
+          {
+            id: 'cook-1',
+            text: 'Fresh vegetables & fruits',
+            done: false,
+          },
+          {
+            id: 'cook-2',
+            text: 'Milk, curd & paneer',
+            done: false,
+          },
+          {
+            id: 'cook-3',
+            text: 'Whole wheat bread & eggs',
+            done: false,
+          },
+        ],
+      },
+      {
+        id: 'se-11',
+        spaceId: 'space-cooking-groceries',
+        title: 'Morning Meal Prep Rotation',
+        status: 'Active',
+        dueDate: 'Mon – Sat 7:30 AM',
+        notes: 'Simple 20-min morning prep & tiffin routine.',
+        checklist: [
+          {
+            id: 'prep-1',
+            text: 'Soak almonds/chia overnight',
+            done: false,
+          },
+          {
+            id: 'prep-2',
+            text: 'Prep veggies & dough at night',
+            done: false,
+          },
+          {
+            id: 'prep-3',
+            text: 'Pack office tiffin boxes',
             done: false,
           },
         ],
@@ -2406,6 +2560,7 @@ export function createSeedState(): CadenceState {
     teamMembers: [...DEFAULT_TEAM_MEMBERS],
     priorityLevels: [...DEFAULT_PRIORITY_LEVELS],
     taskStatuses: [...DEFAULT_TASK_STATUSES],
+    boardStatuses: DEFAULT_BOARD_STATUSES.map((b) => ({ ...b })),
     vaultCredentialCategories: [...DEFAULT_VAULT_CRED_CATEGORIES],
     vaultDocumentCategories: [...DEFAULT_VAULT_DOC_CATEGORIES],
     billCategories: [...DEFAULT_BILL_CATEGORIES],
@@ -2743,6 +2898,7 @@ export function createEmptyState(): CadenceState {
     teamMembers: ['Me'],
     priorityLevels: [...DEFAULT_PRIORITY_LEVELS],
     taskStatuses: [...DEFAULT_TASK_STATUSES],
+    boardStatuses: DEFAULT_BOARD_STATUSES.map((b) => ({ ...b })),
     vaultCredentialCategories: [...DEFAULT_VAULT_CRED_CATEGORIES],
     vaultDocumentCategories: [...DEFAULT_VAULT_DOC_CATEGORIES],
     billCategories: [...DEFAULT_BILL_CATEGORIES],

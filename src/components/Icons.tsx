@@ -39,7 +39,6 @@ import {
   RiPushpinLine,
   RiAddLine,
   RiRefreshLine,
-  RiRobot2Line,
   RiRocket2Line,
   RiSearchLine,
   RiSettings3Line,
@@ -108,7 +107,25 @@ export function PlusIcon({ className = 'h-4 w-4' }: { className?: string }) {
 }
 
 export function AiIcon({ className = 'h-4 w-4' }: { className?: string }) {
-  return <RiRobot2Line className={className} />;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M11.5 2.5L13.65 8.35L19.5 10.5L13.65 12.65L11.5 18.5L9.35 12.65L3.5 10.5L9.35 8.35L11.5 2.5Z"
+        fill="currentColor"
+      />
+      <path
+        d="M19 15.5L19.85 17.65L22 18.5L19.85 19.35L19 21.5L18.15 19.35L16 18.5L18.15 17.65L19 15.5Z"
+        fill="currentColor"
+        opacity="0.82"
+      />
+      <circle cx="5.5" cy="18.5" r="1.25" fill="currentColor" opacity="0.65" />
+    </svg>
+  );
 }
 
 export function WalletIcon({ className = 'h-4 w-4' }: { className?: string }) {

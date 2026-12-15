@@ -91,14 +91,6 @@ const NAV_GROUPS: NavGroup[] = [
         activeText: 'text-[#065F46]',
         iconColor: 'text-[#059669]',
       },
-      {
-        id: 'career',
-        label: 'Work & Career',
-        shortcut: '3',
-        activeBg: 'bg-[#EFF6FF]',
-        activeText: 'text-[#1E40AF]',
-        iconColor: 'text-[#2563EB]',
-      },
     ],
   },
   {
@@ -318,6 +310,10 @@ export function Sidebar({
         <nav className="mt-1.5 flex gap-1 overflow-x-auto pb-1">
           {allItems.map((item) => {
             const active = activeView === item.id;
+            const displayLabel =
+              item.id === 'startups' && state.activeZone === 'Work'
+                ? 'Office Projects'
+                : item.label;
             return (
               <button
                 key={item.id}
@@ -330,7 +326,7 @@ export function Sidebar({
                 }`}
               >
                 <NavIcon view={item.id} className="h-3.5 w-3.5" />
-                {item.label}
+                {displayLabel}
               </button>
             );
           })}
@@ -463,6 +459,10 @@ export function Sidebar({
                 <ul className="space-y-0.5">
                   {group.items.map((item) => {
                     const active = activeView === item.id;
+                    const displayLabel =
+                      item.id === 'startups' && state.activeZone === 'Work'
+                        ? 'Office Projects'
+                        : item.label;
                     const noteBadge =
                       item.id === 'notes'
                         ? selectNotesForZone(
@@ -476,8 +476,8 @@ export function Sidebar({
                         <button
                           type="button"
                           onClick={() => onSelectView(item.id)}
-                          title={item.label}
-                          aria-label={item.label}
+                          title={displayLabel}
+                          aria-label={displayLabel}
                           aria-current={active ? 'page' : undefined}
                           className={`flex w-full items-center rounded-xl py-1.5 text-[12.5px] transition-all ${
                             sidebarMode === 'minimized'
@@ -498,7 +498,7 @@ export function Sidebar({
                               <NavIcon view={item.id} className="h-4 w-4" />
                             </span>
                             {sidebarMode === 'expanded' && (
-                              <span className="truncate">{item.label}</span>
+                              <span className="truncate">{displayLabel}</span>
                             )}
                           </span>
                           {sidebarMode === 'expanded' && noteBadge !== null && (

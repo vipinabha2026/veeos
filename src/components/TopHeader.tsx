@@ -66,7 +66,6 @@ export const MODE_ALLOWED_VIEWS: Record<AppMode, ViewId[]> = {
     'notes',
     'reports',
     'startups',
-    'career',
     'finance',
     'assets',
     'vault',
@@ -83,7 +82,7 @@ export const MODE_ALLOWED_VIEWS: Record<AppMode, ViewId[]> = {
     'calendar',
     'notes',
     'reports',
-    'career',
+    'startups',
     'blueprint',
     'integrations',
     'settings',
@@ -257,8 +256,8 @@ export function TopHeader({
         </div>
       )}
 
-      {/* Right: Reconnect Calendar (only when needed) + Search (⌘K) + Ask AI + Unified Capture */}
-      <div className="flex shrink-0 items-center gap-1.5">
+      {/* Right: Reconnect Calendar (only when needed) + Search + Ask AI + Unified Capture */}
+      <div className="flex shrink-0 items-center gap-2">
         {calendarNeedsReconnect && (
           <button
             type="button"
@@ -272,36 +271,29 @@ export function TopHeader({
         <button
           type="button"
           onClick={onOpenSearch}
-          aria-label="Global Search"
-          className="inline-flex items-center justify-between gap-2 whitespace-nowrap rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-1.5 text-[12px] text-[#6B7280] transition-colors hover:border-[#D1D5DB] hover:bg-white hover:text-[#111827] 2xl:w-44 2xl:px-3"
+          aria-label="Search"
+          className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-1.5 text-[12px] font-medium text-[#64748B] transition-all hover:border-[#CBD5E1] hover:bg-white hover:text-[#111827] 2xl:w-44"
         >
-          <span className="inline-flex items-center gap-1.5">
-            <SearchIcon className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]" />
-            <span className="hidden xl:inline">Search</span>
-          </span>
-          <kbd className="hidden rounded border border-[#E5E7EB] bg-white px-1.5 py-0.2 text-[10px] font-medium text-[#6B7280] 2xl:inline">
-            ⌘K
-          </kbd>
+          <SearchIcon className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+          <span className="hidden xl:inline">Search</span>
         </button>
 
         <button
           type="button"
           onClick={onOpenAi}
-          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#111827] transition-colors hover:bg-[#F9FAFB]"
+          className="group inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#C7D2FE] bg-gradient-to-r from-[#EEF2FF] via-[#F5F3FF] to-[#EEF2FF] px-3 py-1.5 text-[12px] font-semibold text-[#4338CA] shadow-[0_1px_2px_rgba(79,70,229,0.08)] transition-all hover:border-[#A5B4FC] hover:from-[#E0E7FF] hover:to-[#EDE9FE] hover:shadow-[0_2px_6px_rgba(79,70,229,0.16)]"
         >
-          <AiIcon className="h-3.5 w-3.5 shrink-0 text-[#4F46E5]" />
+          <AiIcon className="h-3.5 w-3.5 shrink-0 text-[#4F46E5] transition-transform duration-150 group-hover:scale-110" />
           <span>Ask AI</span>
         </button>
 
         <button
           type="button"
           onClick={onOpenQuickAdd}
-          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#111827] px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-[#1F2937]"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[#111827] px-3.5 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-[#1F2937]"
         >
           <PlusIcon className="h-3.5 w-3.5 shrink-0" />
-          <span>
-            Capture<span className="hidden 2xl:inline"> (Cmd+K)</span>
-          </span>
+          <span>Capture</span>
         </button>
       </div>
     </header>

@@ -4,7 +4,6 @@ import {
   ENERGY_LEVELS,
   PILLARS,
   PROJECT_STATUSES,
-  formatDelegationLabel,
   formatEnergyLabel,
   formatMoney,
   formatPillarLabel,
@@ -20,8 +19,16 @@ import {
   type DateRangeFilterValue,
 } from '../utils/dateFilter';
 import { DateRangeFilter } from './DateRangeFilter';
+import { formatTimeRangeText12h } from '../utils/timeFormat';
+import {
+  getBoardStatusStyle,
+  getProjectStatusStyle,
+  getTaskBoardColumnId,
+  resolveBoardStatuses,
+} from '../utils/statusStyles';
 import { BrandLogo } from './BrandLogo';
 import { Modal } from './Modal';
+import { ScheduleSlotPicker } from './ScheduleSlotPicker';
 import { selectProjectsForZone } from '../utils/zoneFirewall';
 
 const STAGES: NonNullable<Project['stage']>[] = [
@@ -49,9 +56,10 @@ export function StartupsView() {
     resolveWebhookAlert,
   } = useCadence();
 
+  const isWorkZone = state.activeZone === 'Work';
   const startups = useMemo(
-    () => selectProjectsForZone(state.projects, 'Projects'),
-    [state.projects]
+    () => selectProjectsForZone(state.projects, isWorkZone ? 'Work' : 'Projects'),
+    [state.projects, isWorkZone]
   );
 
   const activeFocusTracks = useMemo(
@@ -72,9 +80,25 @@ export function StartupsView() {
 
   const [newName, setNewName] = useState('');
   const [newPillar, setNewPillar] = useState<Pillar>('Startup Sprints');
-  const [newSlot, setNewSlot] = useState('Sunday Deep Build');
+  const [newSlot, setNewSlot] = useState('Sundays · 9:00 AM – 12:00 PM');
   const [newMilestone, setNewMilestone] = useState('');
   const [newStage, setNewStage] = useState<NonNullable<Project['stage']>>('Idea');
+
+  const openAddProjectModal = () => {
+    setNewPillar(isWorkZone ? 'Core Job & Ops' : 'Startup Sprints');
+    setNewSlot(
+      isWorkZone
+        ? 'Mon–Sat · 9:00 AM – 6:00 PM'
+        : 'Sundays · 9:00 AM – 12:00 PM'
+    );
+    setAddStartupModal(true);
+  };
+
+  const boardColumns = useMemo(() => resolveBoardStatuses(state), [state]);
+  const defaultActiveBoardId =
+    boardColumns.find((c) => c.kind === 'active')?.id ??
+    boardColumns[0]?.id ??
+    'Actionable';
 
   const [metricLabel, setMetricLabel] = useState('');
   const [metricValue, setMetricValue] = useState('');
@@ -83,9 +107,14 @@ export function StartupsView() {
   const [vTaskTitle, setVTaskTitle] = useState('');
   const [vTaskAssignee, setVTaskAssignee] = useState('Me');
   const [vTaskPriority, setVTaskPriority] = useState('Medium');
-  const [vTaskStatus, setVTaskStatus] = useState<'Actionable' | 'Waiting On'>(
-    'Actionable'
+  const [vTaskBoardStatus, setVTaskBoardStatus] = useState<string>(
+    defaultActiveBoardId
   );
+  const effectiveVTaskBoardStatus = boardColumns.some(
+    (c) => c.id === vTaskBoardStatus
+  )
+    ? vTaskBoardStatus
+    : defaultActiveBoardId;
   const [vTaskEnergy, setVTaskEnergy] = useState<EnergyLevel>('Medium Ops');
   const [vTaskMinutes, setVTaskMinutes] = useState(30);
   const [projectsTab, setProjectsTab] = useState<'overview' | 'board' | 'alerts'>('overview');
@@ -101,39 +130,13 @@ export function StartupsView() {
     const startupTasks = state.tasks.filter(
       (t) => t.status !== 'Deleted' && startupIds.has(t.projectId)
     );
-    return [
-      {
-        key: 'Waiting On' as const,
-        label: 'Waiting (Team / Review)',
-        items: startupTasks.filter(
-          (t) => t.status === 'Todo' && t.delegationStatus === 'Waiting On'
-        ),
-      },
-      {
-        key: 'Actionable' as const,
-        label: 'Next Steps (In Progress)',
-        items: startupTasks.filter(
-          (t) =>
-            t.status === 'Todo' &&
-            (t.delegationStatus ?? 'Actionable') === 'Actionable' &&
-            t.assignee &&
-            t.assignee !== 'Me'
-        ),
-      },
-      {
-        key: 'Completed' as const,
-        label: 'Completed',
-        items: startupTasks
-          .filter(
-            (t) =>
-              t.status === 'Completed' &&
-              ((t.assignee && t.assignee !== 'Me') ||
-                t.delegationStatus === 'Waiting On')
-          )
-          .slice(0, 6),
-      },
-    ];
-  }, [state.tasks, startupIds]);
+    return boardColumns.map((col) => ({
+      ...col,
+      items: startupTasks.filter(
+        (t) => getTaskBoardColumnId(t, boardColumns) === col.id
+      ),
+    }));
+  }, [state.tasks, startupIds, boardColumns]);
 
   const selectedStartupTasks = useMemo(
     () =>
@@ -151,6 +154,9 @@ export function StartupsView() {
   const handleAddVentureTask = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStartup || !vTaskTitle.trim()) return;
+    const pickedCol = boardColumns.find(
+      (c) => c.id === effectiveVTaskBoardStatus
+    );
     addTask({
       title: vTaskTitle,
       projectId: selectedStartup.id,
@@ -158,7 +164,9 @@ export function StartupsView() {
       priority: vTaskPriority,
       durationMinutes: vTaskMinutes,
       assignee: vTaskAssignee.trim() || 'Me',
-      delegationStatus: vTaskStatus,
+      delegationStatus:
+        pickedCol?.kind === 'waiting' ? 'Waiting On' : 'Actionable',
+      boardStatus: effectiveVTaskBoardStatus,
     });
     setVTaskTitle('');
   };
@@ -166,17 +174,20 @@ export function StartupsView() {
   const handleAddProject = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
-    addProject({
+    const effectivePillar: Pillar = isWorkZone ? 'Core Job & Ops' : newPillar;
+    const isStartupProj = !isWorkZone && effectivePillar === 'Startup Sprints';
+    const createdId = addProject({
       name: newName,
-      pillar: newPillar,
+      pillar: effectivePillar,
       status: 'Active',
       slot: newSlot,
       nextMilestone: newMilestone,
-      isStartup: newPillar === 'Startup Sprints',
-      stage: newPillar === 'Startup Sprints' ? newStage : undefined,
+      isStartup: isStartupProj,
+      stage: isStartupProj ? newStage : undefined,
       monthlyRevenue: 0,
       monthlyBurn: 0,
     });
+    if (createdId) setSelectedStartupId(createdId);
     setNewName('');
     setNewMilestone('');
     setAddStartupModal(false);
@@ -199,48 +210,57 @@ export function StartupsView() {
   const totalMrr = startups.reduce((s, st) => s + (st.monthlyRevenue ?? 0), 0);
   const totalBurn = startups.reduce((s, st) => s + (st.monthlyBurn ?? 0), 0);
 
+  const effectiveTab =
+    isWorkZone && projectsTab === 'alerts' ? 'overview' : projectsTab;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-[-0.02em] text-[#18191B]">
-            Projects &amp; Side Business
+            {isWorkZone ? 'Office Projects' : 'Projects & Side Business'}
           </h1>
           <p className="mt-0.5 text-[13px] text-[#6C6E68]">
-            Manage each project&apos;s stage, monthly income, expenses, and goals.
+            {isWorkZone
+              ? 'Organize work projects, milestones, tasks, and shared team board.'
+              : "Manage each project's stage, monthly income, expenses, and goals."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="rounded-full border border-[#E5E7E0] bg-white px-3.5 py-1.5 text-[12px] text-[#18191B] tabular-nums">
-            Monthly Income:{' '}
-            <strong className="font-semibold text-[#15803D]">
-              {formatMoney(totalMrr, state.currency)}
-            </strong>{' '}
-            · Expenses: {formatMoney(totalBurn, state.currency)}
-          </div>
+          {!isWorkZone && (
+            <div className="rounded-full border border-[#E5E7E0] bg-white px-3.5 py-1.5 text-[12px] text-[#18191B] tabular-nums">
+              Monthly Income:{' '}
+              <strong className="font-semibold text-[#15803D]">
+                {formatMoney(totalMrr, state.currency)}
+              </strong>{' '}
+              · Expenses: {formatMoney(totalBurn, state.currency)}
+            </div>
+          )}
 
           <div
             className={`rounded-full border px-3.5 py-1.5 text-[12px] font-medium tabular-nums ${
-              activeFocusTracks.length > 3
+              !isWorkZone && activeFocusTracks.length > 3
                 ? 'border-[#FDE68A] bg-[#FEF3C7] text-[#92400E]'
                 : 'border-[#E5E7E0] bg-white text-[#18191B]'
             }`}
           >
-            Active Projects: {activeFocusTracks.length} / 3
+            {isWorkZone
+              ? `Active Work Projects: ${activeFocusTracks.length}`
+              : `Active Projects: ${activeFocusTracks.length} / 3`}
           </div>
 
           <button
             type="button"
-            onClick={() => setAddStartupModal(true)}
+            onClick={openAddProjectModal}
             className="rounded-full bg-[#18191B] px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-[#2A2C30]"
           >
-            + Add Project
+            {isWorkZone ? '+ Add Office Project' : '+ Add Project'}
           </button>
         </div>
       </div>
 
-      {activeFocusTracks.length > 3 && (
+      {!isWorkZone && activeFocusTracks.length > 3 && (
         <div className="rounded-2xl border border-[#FDE68A] bg-[#FEF3C7]/70 px-4 py-2.5 text-[12.5px] text-[#92400E]">
           Focus Limit: {activeFocusTracks.length} personal or side projects are active. Pause one so you don&apos;t spread yourself too thin.
         </div>
@@ -258,7 +278,7 @@ export function StartupsView() {
               type="button"
               onClick={() => setProjectsTab('overview')}
               className={`rounded-full px-4 py-1.5 transition-colors ${
-                projectsTab === 'overview'
+                effectiveTab === 'overview'
                   ? 'bg-[#18191B] text-white'
                   : 'text-[#6C6E68] hover:text-[#18191B]'
               }`}
@@ -269,7 +289,7 @@ export function StartupsView() {
               type="button"
               onClick={() => setProjectsTab('board')}
               className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 transition-colors ${
-                projectsTab === 'board'
+                effectiveTab === 'board'
                   ? 'bg-[#18191B] text-white'
                   : 'text-[#6C6E68] hover:text-[#18191B]'
               }`}
@@ -277,37 +297,39 @@ export function StartupsView() {
               <span>Team Board</span>
               {waitingCount > 0 && (
                 <span className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
-                  projectsTab === 'board' ? 'bg-white/20 text-white' : 'bg-[#F3F4EE] text-[#18191B]'
+                  effectiveTab === 'board' ? 'bg-white/20 text-white' : 'bg-[#F3F4EE] text-[#18191B]'
                 }`}>
                   {waitingCount}
                 </span>
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => setProjectsTab('alerts')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 transition-colors ${
-                projectsTab === 'alerts'
-                  ? 'bg-[#18191B] text-white'
-                  : 'text-[#6C6E68] hover:text-[#18191B]'
-              }`}
-            >
-              <span>Alerts</span>
-              {alertCount > 0 && (
-                <span className="h-1.5 w-1.5 rounded-full bg-[#E11D48]" />
-              )}
-            </button>
+            {!isWorkZone && (
+              <button
+                type="button"
+                onClick={() => setProjectsTab('alerts')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 transition-colors ${
+                  effectiveTab === 'alerts'
+                    ? 'bg-[#18191B] text-white'
+                    : 'text-[#6C6E68] hover:text-[#18191B]'
+                }`}
+              >
+                <span>Alerts</span>
+                {alertCount > 0 && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#E11D48]" />
+                )}
+              </button>
+            )}
           </div>
         );
       })()}
 
-      {projectsTab === 'overview' && (
+      {effectiveTab === 'overview' && (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Project Selector */}
         <div className="space-y-2.5 lg:col-span-4">
           <div className="flex items-center justify-between gap-2 px-1">
             <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[#8C8E87]">
-              Side Projects ({startups.length})
+              {isWorkZone ? 'Office Projects' : 'Side Projects'} ({startups.length})
             </h2>
             {startups.length > 0 && (
               <select
@@ -327,19 +349,23 @@ export function StartupsView() {
           {startups.length === 0 ? (
             <div className="rounded-[20px] border border-dashed border-[#E5E7E0] bg-white p-6 text-center">
               <p className="text-[12.5px] text-[#6C6E68]">
-                No ventures or projects yet.
+                {isWorkZone ? 'No office projects yet.' : 'No ventures or projects yet.'}
               </p>
               <button
                 type="button"
-                onClick={() => setAddStartupModal(true)}
+                onClick={openAddProjectModal}
                 className="mt-3 rounded-full bg-[#18191B] px-4 py-1.5 text-[12px] font-medium text-white"
               >
-                + Add Startup / Project
+                {isWorkZone ? '+ Add Office Project' : '+ Add Startup / Project'}
               </button>
             </div>
           ) : (
             startups.map((st) => {
             const isSelected = selectedStartup?.id === st.id;
+            const openTaskCount = state.tasks.filter(
+              (t) => t.projectId === st.id && t.status === 'Todo'
+            ).length;
+            const stStyle = getProjectStatusStyle(st.status);
             return (
               <button
                 key={st.id}
@@ -359,28 +385,39 @@ export function StartupsView() {
                     </span>
                   </div>
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-medium ${
-                      st.status === 'Active'
-                        ? 'bg-[#DCFCE7] text-[#15803D]'
-                        : 'bg-[#F3F4EE] text-[#6C6E68]'
-                    }`}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${stStyle.pillClass}`}
                   >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: stStyle.dotColor }}
+                    />
                     {st.status}
                   </span>
                 </div>
-                <div className="mt-1.5 flex items-center justify-between text-[12px] text-[#6C6E68] tabular-nums">
-                  <span>Stage: {st.stage ?? 'MVP'}</span>
-                  <span className="font-medium text-[#18191B]">
-                    Income {formatMoney(st.monthlyRevenue ?? 0, state.currency)}
-                  </span>
-                </div>
+                {isWorkZone ? (
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px] text-[#6C6E68] tabular-nums">
+                    <span className="truncate">
+                      {formatTimeRangeText12h(st.slot)}
+                    </span>
+                    <span className="shrink-0 font-medium text-[#18191B]">
+                      {openTaskCount} open
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-1.5 flex items-center justify-between text-[12px] text-[#6C6E68] tabular-nums">
+                    <span>Stage: {st.stage ?? 'MVP'}</span>
+                    <span className="font-medium text-[#18191B]">
+                      Income {formatMoney(st.monthlyRevenue ?? 0, state.currency)}
+                    </span>
+                  </div>
+                )}
               </button>
             );
           })
           )}
         </div>
 
-        {/* Selected Startup Details & Custom Metrics */}
+        {/* Selected Startup / Office Project Details */}
         {selectedStartup && (
           <div className="space-y-5 rounded-[20px] border border-[#E5E7E0] bg-white p-6 lg:col-span-8">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EAECE5] pb-4">
@@ -391,31 +428,34 @@ export function StartupsView() {
                     {selectedStartup.name}
                   </h2>
                   <p className="mt-0.5 text-[12.5px] text-[#6C6E68]">
-                    Focus Time: {selectedStartup.slot}
+                    {isWorkZone ? 'Schedule:' : 'Focus Time:'}{' '}
+                    {formatTimeRangeText12h(selectedStartup.slot)}
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Startup stage"
-                  value={selectedStartup.stage ?? 'MVP'}
-                  onChange={(e) =>
-                    updateStartupFields(selectedStartup.id, {
-                      stage: e.target.value as Project['stage'],
-                    })
-                  }
-                  className="rounded-full border border-[#E5E7E0] bg-[#FAFBF8] px-3 py-1 text-[12px] font-medium text-[#18191B]"
-                >
-                  {STAGES.map((s) => (
-                    <option key={s} value={s}>
-                      Stage: {s}
-                    </option>
-                  ))}
-                </select>
+                {!isWorkZone && (
+                  <select
+                    aria-label="Startup stage"
+                    value={selectedStartup.stage ?? 'MVP'}
+                    onChange={(e) =>
+                      updateStartupFields(selectedStartup.id, {
+                        stage: e.target.value as Project['stage'],
+                      })
+                    }
+                    className="rounded-full border border-[#E5E7E0] bg-[#FAFBF8] px-3 py-1 text-[12px] font-medium text-[#18191B]"
+                  >
+                    {STAGES.map((s) => (
+                      <option key={s} value={s}>
+                        Stage: {s}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
                 <select
-                  aria-label="Startup status"
+                  aria-label="Project status"
                   value={selectedStartup.status}
                   onChange={(e) =>
                     updateProjectStatus(
@@ -423,7 +463,7 @@ export function StartupsView() {
                       e.target.value as ProjectStatus
                     )
                   }
-                  className="rounded-full border border-[#E5E7E0] bg-white px-3 py-1 text-[12px] font-medium text-[#18191B]"
+                  className={`rounded-full px-3 py-1 text-[12px] font-semibold transition-colors ${getProjectStatusStyle(selectedStartup.status).selectClass}`}
                 >
                   {PROJECT_STATUSES.map((s) => (
                     <option key={s} value={s}>
@@ -451,74 +491,94 @@ export function StartupsView() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3.5">
-                <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#6C6E68]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
-                  Monthly Income
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={selectedStartup.monthlyRevenue ?? 0}
-                  onChange={(e) =>
-                    updateStartupFields(selectedStartup.id, {
-                      monthlyRevenue: Math.max(0, Number(e.target.value) || 0),
-                    })
-                  }
-                  className="mt-1 w-full bg-transparent text-[16px] font-semibold text-[#18191B] tabular-nums focus:outline-none"
-                />
-              </div>
+            {!isWorkZone && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3.5">
+                  <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#6C6E68]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
+                    Monthly Income
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={selectedStartup.monthlyRevenue ?? 0}
+                    onChange={(e) =>
+                      updateStartupFields(selectedStartup.id, {
+                        monthlyRevenue: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="mt-1 w-full bg-transparent text-[16px] font-semibold text-[#18191B] tabular-nums focus:outline-none"
+                  />
+                </div>
 
-              <div className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3.5">
-                <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#6C6E68]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#E11D48]" />
-                  Monthly Expenses
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={selectedStartup.monthlyBurn ?? 0}
-                  onChange={(e) =>
-                    updateStartupFields(selectedStartup.id, {
-                      monthlyBurn: Math.max(0, Number(e.target.value) || 0),
-                    })
-                  }
-                  className="mt-1 w-full bg-transparent text-[16px] font-semibold text-[#18191B] tabular-nums focus:outline-none"
-                />
-              </div>
+                <div className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3.5">
+                  <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#6C6E68]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#E11D48]" />
+                    Monthly Expenses
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={selectedStartup.monthlyBurn ?? 0}
+                    onChange={(e) =>
+                      updateStartupFields(selectedStartup.id, {
+                        monthlyBurn: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="mt-1 w-full bg-transparent text-[16px] font-semibold text-[#18191B] tabular-nums focus:outline-none"
+                  />
+                </div>
 
-              <div className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3.5">
-                <label className="block text-[11px] font-medium text-[#6C6E68]">
-                  Net Profit
-                </label>
-                <div className="mt-1 text-[16px] font-semibold text-[#15803D] tabular-nums">
-                  {formatMoney(
-                    (selectedStartup.monthlyRevenue ?? 0) -
-                      (selectedStartup.monthlyBurn ?? 0),
-                    state.currency
-                  )}
+                <div className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3.5">
+                  <label className="block text-[11px] font-medium text-[#6C6E68]">
+                    Net Profit
+                  </label>
+                  <div className="mt-1 text-[16px] font-semibold text-[#15803D] tabular-nums">
+                    {formatMoney(
+                      (selectedStartup.monthlyRevenue ?? 0) -
+                        (selectedStartup.monthlyBurn ?? 0),
+                      state.currency
+                    )}
+                  </div>
                 </div>
               </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-[11.5px] font-medium text-[#64748B]">
+                  {isWorkZone ? 'Work Schedule / Slot' : 'Schedule / Focus Time'}
+                </label>
+                <ScheduleSlotPicker
+                  value={selectedStartup.slot}
+                  defaultWork={isWorkZone}
+                  compact
+                  onChange={(nextSlot) =>
+                    updateStartupFields(selectedStartup.id, {
+                      slot: nextSlot,
+                    })
+                  }
+                />
+              </div>
+              <div>
+                <label className="block text-[11.5px] font-medium text-[#64748B]">
+                  Next Milestone
+                </label>
+                <input
+                  type="text"
+                  value={selectedStartup.nextMilestone}
+                  onChange={(e) =>
+                    updateStartupFields(selectedStartup.id, {
+                      nextMilestone: e.target.value,
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[13px] text-[#0F172A] focus:border-[#0D9488] focus:bg-white focus:outline-none"
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="block text-[11.5px] font-medium text-[#64748B]">
-                Next Milestone
-              </label>
-              <input
-                type="text"
-                value={selectedStartup.nextMilestone}
-                onChange={(e) =>
-                  updateStartupFields(selectedStartup.id, {
-                    nextMilestone: e.target.value,
-                  })
-                }
-                className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[13px] text-[#0F172A] focus:border-[#0D9488] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            {/* Custom Metrics Section */}
+            {/* Custom Metrics Section (Side Projects only — hidden for Office Work Projects) */}
+            {!isWorkZone && (
             <div className="space-y-3 border-t border-[#F1F5F9] pt-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -577,8 +637,9 @@ export function StartupsView() {
                 ))}
               </div>
             </div>
+            )}
 
-            {/* Team Delegation & Tasks for Selected Venture */}
+            {/* Team Delegation & Tasks for Selected Project */}
             <div className="space-y-3 border-t border-[#F1F5F9] pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -640,17 +701,18 @@ export function StartupsView() {
                   ))}
                 </select>
                 <select
-                  aria-label="Delegation status"
-                  value={vTaskStatus}
-                  onChange={(e) =>
-                    setVTaskStatus(
-                      e.target.value as 'Actionable' | 'Waiting On'
-                    )
-                  }
+                  aria-label="Task status"
+                  value={effectiveVTaskBoardStatus}
+                  onChange={(e) => setVTaskBoardStatus(e.target.value)}
                   className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1.5 text-[12px]"
                 >
-                  <option value="Actionable">Next Steps</option>
-                  <option value="Waiting On">Waiting</option>
+                  {boardColumns
+                    .filter((c) => c.kind !== 'done')
+                    .map((col) => (
+                      <option key={col.id} value={col.id}>
+                        {col.label}
+                      </option>
+                    ))}
                 </select>
                 <select
                   aria-label="Effort level"
@@ -691,7 +753,13 @@ export function StartupsView() {
                   {selectedStartupTasks.map((task) => {
                     const isDone = task.status === 'Completed';
                     const assignee = task.assignee ?? 'Me';
-                    const delStatus = task.delegationStatus ?? 'Actionable';
+                    const colId = getTaskBoardColumnId(task, boardColumns);
+                    const activeCol =
+                      boardColumns.find((c) => c.id === colId) ??
+                      boardColumns[0];
+                    const colStyle = getBoardStatusStyle(
+                      activeCol?.color ?? 'slate'
+                    );
                     return (
                       <li
                         key={task.id}
@@ -760,24 +828,22 @@ export function StartupsView() {
                               </option>
                             ))}
                           </select>
-                          <button
-                            type="button"
-                            onClick={() =>
+                          <select
+                            aria-label={`Board status for ${task.title}`}
+                            value={colId}
+                            onChange={(e) =>
                               updateTask(task.id, {
-                                delegationStatus:
-                                  delStatus === 'Actionable'
-                                    ? 'Waiting On'
-                                    : 'Actionable',
+                                boardStatus: e.target.value,
                               })
                             }
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                              delStatus === 'Waiting On'
-                                ? 'bg-[#FFFBEB] text-[#92400E] ring-1 ring-[#FDE68A]'
-                                : 'bg-[#ECFDF5] text-[#065F46] ring-1 ring-[#A7F3D0]'
-                            }`}
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${colStyle.pillClass}`}
                           >
-                            {formatDelegationLabel(delStatus)}
-                          </button>
+                            {boardColumns.map((col) => (
+                              <option key={col.id} value={col.id}>
+                                {col.label}
+                              </option>
+                            ))}
+                          </select>
                           <span className="text-[11px] text-[#64748B] tabular-nums">
                             {task.durationMinutes}m
                           </span>
@@ -801,8 +867,8 @@ export function StartupsView() {
       </div>
       )}
 
-      {/* Connected Alerts Tab */}
-      {projectsTab === 'alerts' && (
+      {/* Connected Alerts Tab (Side Projects only) */}
+      {effectiveTab === 'alerts' && !isWorkZone && (
       <section className="rounded-[20px] border border-[#E5E7E0] bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -855,7 +921,7 @@ export function StartupsView() {
       )}
 
       {/* Team Delegation Board Tab */}
-      {projectsTab === 'board' && (
+      {effectiveTab === 'board' && (
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -863,29 +929,49 @@ export function StartupsView() {
                 Shared Team Task Board
               </h2>
               <p className="text-[12px] text-[#6C6E68]">
-                Synced directly with Waiting tasks on Home across all projects.
+                {isWorkZone
+                  ? 'Synced directly with Waiting tasks on Home across all office projects.'
+                  : 'Synced directly with Waiting tasks on Home across all projects.'}
               </p>
             </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          {delegatedBoardColumns.map((col) => (
+        <div
+          className={`grid grid-cols-1 gap-4 ${
+            delegatedBoardColumns.length <= 3
+              ? 'md:grid-cols-3'
+              : delegatedBoardColumns.length === 4
+                ? 'md:grid-cols-2 xl:grid-cols-4'
+                : 'md:grid-cols-2 xl:grid-cols-3'
+          }`}
+        >
+          {delegatedBoardColumns.map((col) => {
+            const colStyle = getBoardStatusStyle(col.color);
+            const doneColId =
+              boardColumns.find((c) => c.kind === 'done')?.id ?? 'Completed';
+            return (
             <div
-              key={col.key}
-              className="rounded-[20px] border border-[#E5E7E0] bg-white p-4"
+              key={col.id}
+              className={`rounded-[20px] border bg-white p-4 ${colStyle.columnBorder}`}
             >
-              <div className="mb-3 flex items-center justify-between">
-                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-[#4B5563]">
+              <div
+                className={`-mx-1 -mt-1 mb-3 flex items-center justify-between rounded-xl px-2.5 py-2 ${colStyle.columnTint}`}
+              >
+                <span className={`inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider ${colStyle.headerText}`}>
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: colStyle.dotColor }}
+                  />
                   {col.label}
                 </span>
-                <span className="rounded-full border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#111827] tabular-nums">
+                <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${colStyle.countBadge}`}>
                   {col.items.length}
                 </span>
               </div>
               <div className="space-y-2.5">
                 {col.items.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-[#D1D5DB] py-6 text-center text-[12px] text-[#9CA3AF]">
-                    Empty
+                  <div className="rounded-xl border border-dashed border-[#D1D5DB] py-6 text-center text-[12px] text-[#9CA3AF]">
+                    No items in {col.label}
                   </div>
                 ) : (
                   col.items.map((task) => {
@@ -895,15 +981,22 @@ export function StartupsView() {
                     return (
                       <div
                         key={task.id}
-                        className="rounded-lg border border-[#E5E7EB] bg-white p-3"
+                        className="rounded-xl border border-[#E5E7EB] bg-white p-3 transition-shadow hover:shadow-xs"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-medium text-[#0D9488]">
-                            {venture?.name ?? 'Venture'}
+                          <span className="truncate text-[11px] font-medium text-[#0D9488]">
+                            {venture?.name ?? (isWorkZone ? 'Office Project' : 'Project')}
                           </span>
-                          <span className="text-[11px] text-[#6B7280] tabular-nums">
-                            {task.durationMinutes}m
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {task.priority && (
+                              <span className="rounded bg-[#F8FAFC] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
+                                {task.priority}
+                              </span>
+                            )}
+                            <span className="text-[11px] text-[#6B7280] tabular-nums">
+                              {task.durationMinutes}m
+                            </span>
+                          </div>
                         </div>
                         <div className="mt-1 text-[13px] font-semibold text-[#111827]">
                           {task.title}
@@ -916,37 +1009,39 @@ export function StartupsView() {
                           · {formatEnergyLabel(task.energy)}
                         </div>
                         <div className="mt-2.5 flex items-center gap-2">
-                          {col.key !== 'Completed' ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateTask(task.id, {
-                                    delegationStatus:
-                                      col.key === 'Waiting On'
-                                        ? 'Actionable'
-                                        : 'Waiting On',
-                                  })
-                                }
-                                className="flex-1 rounded-md border border-[#E5E7EB] bg-white py-1 text-[11px] font-medium text-[#111827] hover:bg-[#FAFAFA]"
-                              >
-                                {col.key === 'Waiting On'
-                                  ? 'Move to Next Steps'
-                                  : 'Mark Waiting'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => toggleTask(task.id)}
-                                className="flex-1 rounded-md bg-[#059669] py-1 text-[11px] font-medium text-white hover:bg-[#047857]"
-                              >
-                                Approve Done
-                              </button>
-                            </>
+                          <select
+                            aria-label={`Move ${task.title} to status`}
+                            value={col.id}
+                            onChange={(e) =>
+                              updateTask(task.id, {
+                                boardStatus: e.target.value,
+                              })
+                            }
+                            className="min-w-0 flex-1 rounded-md border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-1 text-[11px] font-medium text-[#111827]"
+                          >
+                            {boardColumns.map((targetCol) => (
+                              <option key={targetCol.id} value={targetCol.id}>
+                                {targetCol.label}
+                              </option>
+                            ))}
+                          </select>
+                          {col.kind !== 'done' ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateTask(task.id, {
+                                  boardStatus: doneColId,
+                                })
+                              }
+                              className="shrink-0 rounded-md bg-[#059669] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#047857]"
+                            >
+                              Done
+                            </button>
                           ) : (
                             <button
                               type="button"
                               onClick={() => toggleTask(task.id)}
-                              className="w-full rounded-md border border-[#E5E7EB] bg-white py-1 text-[11px] font-medium text-[#6B7280] hover:text-[#111827]"
+                              className="shrink-0 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#6B7280] hover:text-[#111827]"
                             >
                               Reopen
                             </button>
@@ -958,18 +1053,23 @@ export function StartupsView() {
                 )}
               </div>
             </div>
-          ))}
+          );
+          })}
         </div>
       </section>
       )}
 
-      {/* MODAL: ADD STARTUP / TRACK */}
+      {/* MODAL: ADD PROJECT */}
       <Modal
         open={addStartupModal}
         onClose={() => setAddStartupModal(false)}
-        title="Add Project"
-        subtitle="Create a side business, work goal, or personal project"
-        accentColor="#0D9488"
+        title={isWorkZone ? 'Add Office Project' : 'Add Project'}
+        subtitle={
+          isWorkZone
+            ? 'Create an office project, milestone, and shared team board track'
+            : 'Create a side business, work goal, or personal project'
+        }
+        accentColor={isWorkZone ? '#4F46E5' : '#0D9488'}
       >
         <form onSubmit={handleAddProject} className="space-y-4">
           <div>
@@ -982,61 +1082,78 @@ export function StartupsView() {
               required
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g. Website Launch or Home Renovation"
+              placeholder={
+                isWorkZone
+                  ? 'e.g. Q1 Vendor Migration or Warehouse Automation'
+                  : 'e.g. Website Launch or Home Renovation'
+              }
               className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[13px]"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          {isWorkZone ? (
             <div>
-              <label className="block text-[12px] font-medium text-[#334155]">
-                Category
+              <label className="mb-1 block text-[12px] font-medium text-[#334155]">
+                Work Schedule / Slot
               </label>
-              <select
-                value={newPillar}
-                onChange={(e) => setNewPillar(e.target.value as Pillar)}
-                className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-[12.5px]"
-              >
-                {PILLARS.map((p) => (
-                  <option key={p} value={p}>
-                    {formatPillarLabel(p)}
-                  </option>
-                ))}
-              </select>
+              <ScheduleSlotPicker
+                value={newSlot}
+                defaultWork
+                onChange={setNewSlot}
+              />
             </div>
-            {newPillar === 'Startup Sprints' ? (
-              <div>
-                <label className="block text-[12px] font-medium text-[#334155]">
-                  Stage
-                </label>
-                <select
-                  value={newStage}
-                  onChange={(e) =>
-                    setNewStage(e.target.value as NonNullable<Project['stage']>)
-                  }
-                  className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-[12.5px]"
-                >
-                  {STAGES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[12px] font-medium text-[#334155]">
+                    Category
+                  </label>
+                  <select
+                    value={newPillar}
+                    onChange={(e) => setNewPillar(e.target.value as Pillar)}
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-[12.5px]"
+                  >
+                    {PILLARS.map((p) => (
+                      <option key={p} value={p}>
+                        {formatPillarLabel(p)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {newPillar === 'Startup Sprints' && (
+                  <div>
+                    <label className="block text-[12px] font-medium text-[#334155]">
+                      Stage
+                    </label>
+                    <select
+                      value={newStage}
+                      onChange={(e) =>
+                        setNewStage(e.target.value as NonNullable<Project['stage']>)
+                      }
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-[12.5px]"
+                    >
+                      {STAGES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
-            ) : (
               <div>
-                <label className="block text-[12px] font-medium text-[#334155]">
+                <label className="mb-1 block text-[12px] font-medium text-[#334155]">
                   Focus Time
                 </label>
-                <input
-                  type="text"
+                <ScheduleSlotPicker
                   value={newSlot}
-                  onChange={(e) => setNewSlot(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[13px]"
+                  defaultWork={false}
+                  onChange={setNewSlot}
                 />
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           <div>
             <label className="block text-[12px] font-medium text-[#334155]">

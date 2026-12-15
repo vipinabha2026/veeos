@@ -68,6 +68,7 @@ import {
 } from '../utils/aiIntelligence';
 import {
   DEFAULT_BILL_CATEGORIES,
+  DEFAULT_BOARD_STATUSES,
   DEFAULT_PRIORITY_LEVELS,
   DEFAULT_TASK_STATUSES,
   DEFAULT_TEAM_MEMBERS,
@@ -80,6 +81,8 @@ import {
   type AssetClass,
   type BankAccountRole,
   type BlueprintColumn,
+  type BoardStatusColor,
+  type BoardStatusColumn,
   type CadenceNote,
   type CadenceState,
   type CalendarReminder,
@@ -212,6 +215,7 @@ interface CadenceContextValue {
     durationMinutes: number;
     assignee?: string;
     delegationStatus?: 'Actionable' | 'Waiting On';
+    boardStatus?: string;
     zone?: Zone;
     projectTag?: string;
     energyRequired?: EnergyRequired;
@@ -234,6 +238,7 @@ interface CadenceContextValue {
         | 'projectId'
         | 'assignee'
         | 'delegationStatus'
+        | 'boardStatus'
         | 'deferredToSunday'
         | 'energy'
         | 'energyRequired'
@@ -294,6 +299,17 @@ interface CadenceContextValue {
       | 'billCategories',
     value: string
   ) => void;
+  addBoardStatus: (
+    label: string,
+    color?: BoardStatusColor,
+    kind?: BoardStatusColumn['kind']
+  ) => void;
+  renameBoardStatus: (
+    id: string,
+    label: string,
+    color?: BoardStatusColor
+  ) => void;
+  removeBoardStatus: (id: string) => void;
   toggleTask: (taskId: string) => void;
   toggleStarTask: (taskId: string) => void;
   deleteTask: (taskId: string) => void;
@@ -952,10 +968,39 @@ function mergeWithSeed(parsed: Partial<CadenceState>): CadenceState {
       : seed.proDeliverables,
     trips: Array.isArray(parsed.trips) ? parsed.trips : seed.trips,
     wishlist: Array.isArray(parsed.wishlist) ? parsed.wishlist : seed.wishlist,
-    spaces: Array.isArray(parsed.spaces) ? parsed.spaces : seed.spaces,
-    spaceEntries: Array.isArray(parsed.spaceEntries)
-      ? parsed.spaceEntries
-      : seed.spaceEntries,
+    spaces: (() => {
+      if (!Array.isArray(parsed.spaces)) return seed.spaces;
+      const existingIds = new Set(parsed.spaces.map((s) => s.id));
+      const newDefaults = seed.spaces.filter(
+        (s) =>
+          ['space-health-wellness', 'space-vehicle-commute', 'space-cooking-groceries'].includes(s.id) &&
+          !existingIds.has(s.id)
+      );
+      return [...parsed.spaces, ...newDefaults];
+    })(),
+    spaceEntries: (() => {
+      const base = Array.isArray(parsed.spaceEntries)
+        ? parsed.spaceEntries
+        : seed.spaceEntries;
+      const existingIds = new Set(base.map((e) => e.id));
+      const newEntries = seed.spaceEntries.filter(
+        (e) =>
+          ['se-8', 'se-9', 'se-10', 'se-11'].includes(e.id) &&
+          !existingIds.has(e.id)
+      );
+      return [...base, ...newEntries].map((e) =>
+        e.spaceId === 'space-wishlist-movies' &&
+        e.title.toLowerCase().includes('macbook') &&
+        Array.isArray(e.checklist)
+          ? {
+              ...e,
+              checklist: e.checklist.filter(
+                (c) => c.text.trim().toLowerCase() !== 'fbf'
+              ),
+            }
+          : e
+      );
+    })(),
     geminiApiKey: parsed.geminiApiKey,
     calendarReminders: rawCalendarReminders,
     upcomingEvents: normalizedUpcoming,
@@ -1020,6 +1065,10 @@ function mergeWithSeed(parsed: Partial<CadenceState>): CadenceState {
       Array.isArray(parsed.taskStatuses) && parsed.taskStatuses.length > 0
         ? parsed.taskStatuses
         : [...DEFAULT_TASK_STATUSES],
+    boardStatuses:
+      Array.isArray(parsed.boardStatuses) && parsed.boardStatuses.length > 0
+        ? parsed.boardStatuses
+        : DEFAULT_BOARD_STATUSES.map((b) => ({ ...b })),
     vaultCredentialCategories:
       Array.isArray(parsed.vaultCredentialCategories) &&
       parsed.vaultCredentialCategories.length > 0
@@ -1128,9 +1177,26 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   const syncFilesAfterHydrateRef = useRef<(() => Promise<unknown>) | null>(null);
   const latestStateRef = useRef<CadenceState>(state);
   latestStateRef.current = state;
-  const [activeSpaceId, setActiveSpaceId] = useState<string>(
-    () => loadInitialState().spaces[0]?.id ?? 'space-home-tenants'
-  );
+  const [activeSpaceId, setActiveSpaceId] = useState<string>(() => {
+    const spaces = loadInitialState().spaces;
+    try {
+      const saved = localStorage.getItem('veeos_active_space_v1');
+      if (saved && spaces.some((s) => s.id === saved)) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return spaces[0]?.id ?? 'space-home-tenants';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('veeos_active_space_v1', activeSpaceId);
+    } catch {
+      // ignore
+    }
+  }, [activeSpaceId]);
   const [activeSprintTaskId, setActiveSprintTaskId] = useState<string | null>(
     null
   );
@@ -1848,6 +1914,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     durationMinutes,
     assignee,
     delegationStatus,
+    boardStatus,
     zone,
     projectTag,
     energyRequired,
@@ -1868,6 +1935,21 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         parentProj?.projectTag ??
         (parentProj && resolvedZone === 'Projects' ? parentProj.name : undefined);
       const dur = Math.max(5, durationMinutes || 30);
+      const cols =
+        prev.boardStatuses && prev.boardStatuses.length > 0
+          ? prev.boardStatuses
+          : DEFAULT_BOARD_STATUSES;
+      const matchedCol = boardStatus
+        ? cols.find((c) => c.id === boardStatus)
+        : undefined;
+      const resolvedDel =
+        delegationStatus ??
+        (matchedCol?.kind === 'waiting' ? 'Waiting On' : 'Actionable');
+      const resolvedBoardId =
+        boardStatus ??
+        (resolvedDel === 'Waiting On'
+          ? cols.find((c) => c.kind === 'waiting')?.id ?? 'Waiting On'
+          : cols.find((c) => c.kind === 'active')?.id ?? 'Actionable');
       return {
         ...prev,
         tasks: [
@@ -1886,9 +1968,11 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
             recurrenceRule,
             recurrenceLabel,
             snoozeCount: 0,
-            status: status ?? 'Todo',
+            status:
+              matchedCol?.kind === 'done' ? 'Completed' : (status ?? 'Todo'),
             assignee: assignee?.trim() || 'Me',
-            delegationStatus: delegationStatus ?? 'Actionable',
+            delegationStatus: resolvedDel,
+            boardStatus: resolvedBoardId,
             starredForWeek: false,
             createdAt: new Date().toISOString(),
           },
@@ -1901,15 +1985,61 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
 
   const updateTask: CadenceContextValue['updateTask'] = (taskId, patch) => {
     setState((prev) => {
+      const cols =
+        prev.boardStatuses && prev.boardStatuses.length > 0
+          ? prev.boardStatuses
+          : DEFAULT_BOARD_STATUSES;
       const nextTasks = prev.tasks.map((t) => {
         if (t.id !== taskId) return t;
         const nextEnergy = patch.energy ?? t.energy;
         const nextReq =
           patch.energyRequired ??
           (patch.energy ? energyLevelToRequired(nextEnergy) : t.energyRequired);
+        let syncedPatch: Partial<Task> = { ...patch };
+        if (patch.durationMinutes !== undefined) {
+          const cleanDur = Math.max(5, Math.round(patch.durationMinutes));
+          syncedPatch.durationMinutes = cleanDur;
+          syncedPatch.durationMins = cleanDur;
+          if (t.scheduledSlot?.time) {
+            const [sh, sm] = t.scheduledSlot.time.split(':').map(Number);
+            if (!Number.isNaN(sh) && !Number.isNaN(sm)) {
+              const total = Math.min(23 * 60 + 59, sh * 60 + sm + cleanDur);
+              const nextEnd = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+              syncedPatch.scheduledSlot = {
+                ...t.scheduledSlot,
+                endTime: nextEnd,
+              };
+            }
+          }
+        }
+        if (patch.boardStatus !== undefined) {
+          const targetCol = cols.find((c) => c.id === patch.boardStatus);
+          if (targetCol) {
+            if (targetCol.kind === 'done') {
+              syncedPatch.status = 'Completed';
+              syncedPatch.completedAt = t.completedAt ?? new Date().toISOString();
+            } else {
+              if (t.status === 'Completed') {
+                syncedPatch.status = 'Todo';
+                syncedPatch.completedAt = undefined;
+              }
+              syncedPatch.delegationStatus =
+                targetCol.kind === 'waiting' ? 'Waiting On' : 'Actionable';
+            }
+          }
+        } else if (patch.delegationStatus !== undefined) {
+          const targetCol = cols.find((c) =>
+            patch.delegationStatus === 'Waiting On'
+              ? c.kind === 'waiting'
+              : c.kind === 'active'
+          );
+          if (targetCol) {
+            syncedPatch.boardStatus = targetCol.id;
+          }
+        }
         return {
           ...t,
-          ...patch,
+          ...syncedPatch,
           energyRequired: nextReq,
         };
       });
@@ -1944,7 +2074,17 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
       if (patch.title !== undefined) evPatch.title = patch.title;
       if (patch.projectTag !== undefined) evPatch.projectTag = patch.projectTag;
       if (patch.dueDate !== undefined) evPatch.date = patch.dueDate;
-      if (patch.durationMinutes !== undefined) evPatch.durationMins = patch.durationMinutes;
+      if (patch.durationMinutes !== undefined) {
+        const cleanDur = Math.max(5, Math.round(patch.durationMinutes));
+        evPatch.durationMins = cleanDur;
+        if (linkedTask.scheduledSlot?.time) {
+          const [sh, sm] = linkedTask.scheduledSlot.time.split(':').map(Number);
+          if (!Number.isNaN(sh) && !Number.isNaN(sm)) {
+            const total = Math.min(23 * 60 + 59, sh * 60 + sm + cleanDur);
+            evPatch.endTime = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+          }
+        }
+      }
       updateCalendarReminder(linkedTask.scheduledEventId, evPatch);
     }
   };
@@ -2056,6 +2196,91 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       [field]: (prev[field] ?? []).filter((x) => x !== value),
     }));
+  };
+
+  const addBoardStatus: CadenceContextValue['addBoardStatus'] = (
+    label,
+    color = 'violet',
+    kind = 'custom'
+  ) => {
+    const clean = label.trim();
+    if (!clean) return;
+    setState((prev) => {
+      const curr =
+        prev.boardStatuses && prev.boardStatuses.length > 0
+          ? prev.boardStatuses
+          : DEFAULT_BOARD_STATUSES.map((b) => ({ ...b }));
+      if (curr.some((c) => c.label.toLowerCase() === clean.toLowerCase())) {
+        return prev;
+      }
+      const id = makeId('bstat');
+      const nextCols: BoardStatusColumn[] = [...curr, { id, label: clean, color, kind }];
+      return {
+        ...prev,
+        boardStatuses: nextCols,
+        taskStatuses: nextCols.map((c) => c.label),
+      };
+    });
+  };
+
+  const renameBoardStatus: CadenceContextValue['renameBoardStatus'] = (
+    id,
+    label,
+    color
+  ) => {
+    const clean = label.trim();
+    setState((prev) => {
+      const curr =
+        prev.boardStatuses && prev.boardStatuses.length > 0
+          ? prev.boardStatuses
+          : DEFAULT_BOARD_STATUSES.map((b) => ({ ...b }));
+      const nextCols = curr.map((col) =>
+        col.id === id
+          ? {
+              ...col,
+              label: clean || col.label,
+              color: color ?? col.color,
+            }
+          : col
+      );
+      return {
+        ...prev,
+        boardStatuses: nextCols,
+        taskStatuses: nextCols.map((c) => c.label),
+      };
+    });
+  };
+
+  const removeBoardStatus: CadenceContextValue['removeBoardStatus'] = (id) => {
+    setState((prev) => {
+      const curr =
+        prev.boardStatuses && prev.boardStatuses.length > 0
+          ? prev.boardStatuses
+          : DEFAULT_BOARD_STATUSES.map((b) => ({ ...b }));
+      const target = curr.find((c) => c.id === id);
+      if (!target || curr.length <= 2) return prev;
+      if (
+        (target.kind === 'done' &&
+          curr.filter((c) => c.kind === 'done').length <= 1) ||
+        (target.kind === 'active' &&
+          curr.filter((c) => c.kind === 'active').length <= 1)
+      ) {
+        return prev;
+      }
+      const fallbackActive =
+        curr.find((c) => c.id !== id && c.kind === 'active')?.id ??
+        curr.find((c) => c.id !== id && c.kind !== 'done')?.id ??
+        'Actionable';
+      const nextCols = curr.filter((c) => c.id !== id);
+      return {
+        ...prev,
+        boardStatuses: nextCols,
+        taskStatuses: nextCols.map((c) => c.label),
+        tasks: prev.tasks.map((t) =>
+          t.boardStatus === id ? { ...t, boardStatus: fallbackActive } : t
+        ),
+      };
+    });
   };
 
   const toggleTask = (taskId: string) => {
@@ -2365,7 +2590,6 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
           ? {
               ...p,
               status,
-              slot: status === 'Parked' ? 'Unassigned' : p.slot,
             }
           : p
       ),
@@ -5920,6 +6144,9 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         removePriorityLevel,
         addDropdownOption,
         removeDropdownOption,
+        addBoardStatus,
+        renameBoardStatus,
+        removeBoardStatus,
         toggleTask,
         toggleStarTask,
         deleteTask,

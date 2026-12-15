@@ -11,6 +11,10 @@ import type {
 } from '../types/cadence';
 import { getVaultFile } from '../utils/indexedDbFiles';
 import {
+  editorHtmlToMarkdown,
+  markdownToEditorHtml,
+} from '../utils/noteRichFormat';
+import {
   collectProjectTagsForProjects,
   inferProjectTagFromText,
   selectNotesForZone,
@@ -43,7 +47,6 @@ import {
   PlusIcon,
   RedoIcon,
   SearchIcon,
-  SparkleIcon,
   StarFilledIcon,
   StarIcon,
   StopIcon,
@@ -485,145 +488,6 @@ function stripMarkdown(md: string): string {
     .trim();
 }
 
-function renderFormattedLine(line: string, idx: number): React.ReactNode {
-  const formatInline = (text: string) => {
-    const parts = text.split(
-      /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|<u>.*?<\/u>|\[[^\]]+\]\([^)]+\))/g
-    );
-    return parts.map((part, pIdx) => {
-      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-        return (
-          <strong key={pIdx} className="font-semibold text-[#111827]">
-            {part.slice(2, -2)}
-          </strong>
-        );
-      }
-      if (
-        part.startsWith('*') &&
-        part.endsWith('*') &&
-        !part.startsWith('**') &&
-        part.length > 2
-      ) {
-        return (
-          <em key={pIdx} className="italic text-[#1F2937]">
-            {part.slice(1, -1)}
-          </em>
-        );
-      }
-      if (part.startsWith('<u>') && part.endsWith('</u>')) {
-        return (
-          <span
-            key={pIdx}
-            className="underline decoration-[#4F46E5]/60 underline-offset-2"
-          >
-            {part.slice(3, -4)}
-          </span>
-        );
-      }
-      if (part.startsWith('[') && part.includes('](') && part.endsWith(')')) {
-        const splitIdx = part.indexOf('](');
-        const label = part.slice(1, splitIdx);
-        const href = part.slice(splitIdx + 2, -1);
-        return (
-          <a
-            key={pIdx}
-            href={href}
-            target="_blank"
-            rel="noreferrer"
-            className="text-[#4F46E5] underline underline-offset-2 hover:text-[#4338CA]"
-          >
-            {label}
-          </a>
-        );
-      }
-      if (part.startsWith('`') && part.endsWith('`')) {
-        return (
-          <code
-            key={pIdx}
-            className="rounded bg-[#F3F4F6] px-1.5 py-0.5 font-mono text-[12px] text-[#4338CA]"
-          >
-            {part.slice(1, -1)}
-          </code>
-        );
-      }
-      return part;
-    });
-  };
-
-  if (!line.trim()) {
-    return <div key={idx} className="h-3" />;
-  }
-  if (line.trim() === '---') {
-    return <hr key={idx} className="my-4 border-[#EAECE5]" />;
-  }
-  if (line.startsWith('# ')) {
-    return (
-      <h2
-        key={idx}
-        className="mt-4 mb-1.5 text-[18px] font-semibold tracking-[-0.02em] text-[#18191B]"
-      >
-        {formatInline(line.slice(2))}
-      </h2>
-    );
-  }
-  if (line.startsWith('## ')) {
-    return (
-      <h3
-        key={idx}
-        className="mt-3.5 mb-1 text-[14.5px] font-semibold text-[#18191B]"
-      >
-        {formatInline(line.slice(3))}
-      </h3>
-    );
-  }
-  if (line.startsWith('### ')) {
-    return (
-      <h4 key={idx} className="mt-2.5 mb-1 text-[13px] font-semibold text-[#4B5563]">
-        {formatInline(line.slice(4))}
-      </h4>
-    );
-  }
-
-  if (line.startsWith('> ')) {
-    return (
-      <div
-        key={idx}
-        className="my-2.5 flex items-start gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/75 px-3.5 py-2.5 text-[13.5px] font-medium text-[#3730A3]"
-      >
-        <SparkleIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#4F46E5]" />
-        <span>{formatInline(line.slice(2))}</span>
-      </div>
-    );
-  }
-
-  if (line.startsWith('- ') || line.startsWith('* ')) {
-    return (
-      <div key={idx} className="flex items-start gap-2.5 py-0.5 pl-1 text-[14px] leading-relaxed text-[#374151]">
-        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#4F46E5]" />
-        <span>{formatInline(line.slice(2))}</span>
-      </div>
-    );
-  }
-
-  const numberedMatch = line.match(/^(\d+\.)\s+(.*)$/);
-  if (numberedMatch) {
-    return (
-      <div key={idx} className="flex items-start gap-2 py-0.5 pl-1 text-[14px] leading-relaxed text-[#374151]">
-        <span className="font-semibold text-[#6C6E68] tabular-nums">
-          {numberedMatch[1]}
-        </span>
-        <span>{formatInline(numberedMatch[2])}</span>
-      </div>
-    );
-  }
-
-  return (
-    <p key={idx} className="text-[14px] leading-[1.7] text-[#374151]">
-      {formatInline(line)}
-    </p>
-  );
-}
-
 export function NotesView({ onNavigate }: NotesViewProps = {}) {
   const { user } = useAuth();
   const {
@@ -651,6 +515,9 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
 
   const isPartner = state.partnerMode;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const richEditorRef = useRef<HTMLDivElement>(null);
+  const skipRichSyncRef = useRef(false);
+  const savedRichRangeRef = useRef<Range | null>(null);
   const audioUploadRef = useRef<HTMLInputElement>(null);
   const imageUploadRef = useRef<HTMLInputElement>(null);
   const [attachmentPreview, setAttachmentPreview] = useState<{
@@ -838,6 +705,61 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
   useEffect(() => {
     activeNoteIdRef.current = activeNote?.id;
   }, [activeNote?.id]);
+
+  useEffect(() => {
+    if (editorMode !== 'preview' || !activeNote) return;
+    const el = richEditorRef.current;
+    if (!el) return;
+    if (skipRichSyncRef.current) {
+      skipRichSyncRef.current = false;
+      return;
+    }
+    el.innerHTML = markdownToEditorHtml(activeNote.content);
+  }, [activeNote?.id, activeNote?.content, editorMode, activeNote]);
+
+  const captureRichSelection = () => {
+    const el = richEditorRef.current;
+    const sel = window.getSelection();
+    if (!el || !sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (el.contains(range.commonAncestorContainer)) {
+      savedRichRangeRef.current = range.cloneRange();
+    }
+  };
+
+  const restoreRichSelection = (): Range | null => {
+    const el = richEditorRef.current;
+    if (!el) return null;
+    el.focus();
+    const sel = window.getSelection();
+    if (!sel) return null;
+    if (savedRichRangeRef.current) {
+      try {
+        sel.removeAllRanges();
+        sel.addRange(savedRichRangeRef.current);
+        return savedRichRangeRef.current;
+      } catch {
+        // ignore detached range
+      }
+    }
+    if (sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      return sel.getRangeAt(0);
+    }
+    const endRange = document.createRange();
+    endRange.selectNodeContents(el);
+    endRange.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(endRange);
+    return endRange;
+  };
+
+  const syncRichDomToNote = (kind: 'typing' | 'format' = 'format') => {
+    const el = richEditorRef.current;
+    if (!el || !activeNote) return;
+    const md = editorHtmlToMarkdown(el);
+    skipRichSyncRef.current = true;
+    commitNoteChange({ content: md }, kind);
+  };
 
   const voice = useVoiceRecorder({
     onFinalTranscript: (spoken) => {
@@ -1223,11 +1145,33 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
     placeholder: string
   ) => {
     if (!activeNote) return;
-    const current = activeNote.content;
-    const { start, end, fromPreview } = resolveSelectionRange();
-    if (fromPreview && editorMode !== 'write') {
-      setEditorMode('write');
+    if (editorMode === 'preview' && richEditorRef.current) {
+      const range = restoreRichSelection();
+      const cmd =
+        prefix === '**' ? 'bold' : prefix === '*' ? 'italic' : 'underline';
+      if (range && range.collapsed) {
+        const tag = prefix === '**' ? 'strong' : prefix === '*' ? 'em' : 'u';
+        const node = document.createElement(tag);
+        node.textContent = placeholder;
+        range.insertNode(node);
+        const sel = window.getSelection();
+        if (sel) {
+          const r = document.createRange();
+          r.selectNodeContents(node);
+          sel.removeAllRanges();
+          sel.addRange(r);
+          savedRichRangeRef.current = r.cloneRange();
+        }
+      } else {
+        document.execCommand(cmd, false);
+        captureRichSelection();
+      }
+      syncRichDomToNote('format');
+      return;
     }
+
+    const current = activeNote.content;
+    const { start, end } = resolveSelectionRange();
 
     const selected = current.slice(start, end);
     let next = current;
@@ -1286,11 +1230,34 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
 
   const applyLinePrefix = (prefix: string) => {
     if (!activeNote) return;
-    const current = activeNote.content;
-    const { start, end, fromPreview } = resolveSelectionRange();
-    if (fromPreview && editorMode !== 'write') {
-      setEditorMode('write');
+    if (editorMode === 'preview' && richEditorRef.current) {
+      restoreRichSelection();
+      if (prefix === '- ') {
+        document.execCommand('insertUnorderedList', false);
+      } else if (prefix === '1. ') {
+        document.execCommand('insertOrderedList', false);
+      } else {
+        const targetTag =
+          prefix === '# '
+            ? 'H2'
+            : prefix === '## '
+              ? 'H3'
+              : prefix === '> '
+                ? 'BLOCKQUOTE'
+                : 'P';
+        const currentBlock = (
+          document.queryCommandValue('formatBlock') || ''
+        ).toUpperCase();
+        const nextTag = currentBlock === targetTag ? 'P' : targetTag;
+        document.execCommand('formatBlock', false, nextTag);
+      }
+      captureRichSelection();
+      syncRichDomToNote('format');
+      return;
     }
+
+    const current = activeNote.content;
+    const { start, end } = resolveSelectionRange();
 
     const lineStart = current.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
     const rawLineEnd = current.indexOf('\n', end);
@@ -1328,6 +1295,33 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
 
   const openLinkFormatter = () => {
     if (!activeNote) return;
+    if (editorMode === 'preview' && richEditorRef.current) {
+      captureRichSelection();
+      const selText =
+        savedRichRangeRef.current?.toString() ||
+        window.getSelection()?.toString() ||
+        '';
+      const looksLikeUrl = /^(https?:\/\/|mailto:|www\.)/i.test(
+        selText.trim()
+      );
+      setLinkDraft({
+        open: true,
+        start: 0,
+        end: 0,
+        label: looksLikeUrl ? '' : selText,
+        url: looksLikeUrl ? selText.trim() : 'https://',
+      });
+      window.setTimeout(() => {
+        if (selText && !looksLikeUrl) {
+          linkUrlInputRef.current?.focus();
+          linkUrlInputRef.current?.select();
+        } else {
+          linkLabelInputRef.current?.focus();
+        }
+      }, 15);
+      return;
+    }
+
     const current = activeNote.content;
     const { start, end } = resolveSelectionRange();
     const selected = current.slice(start, end);
@@ -1364,6 +1358,34 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
       rawUrl.replace(/^https?:\/\//i, '') ||
       'Link';
 
+    if (editorMode === 'preview' && richEditorRef.current) {
+      const range = restoreRichSelection();
+      if (range) {
+        range.deleteContents();
+        const anchor = document.createElement('a');
+        anchor.href = normalizedUrl;
+        anchor.target = '_blank';
+        anchor.rel = 'noreferrer';
+        anchor.textContent = labelText;
+        range.insertNode(anchor);
+        const space = document.createTextNode(' ');
+        anchor.after(space);
+        const sel = window.getSelection();
+        if (sel) {
+          const after = document.createRange();
+          after.setStartAfter(space);
+          after.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(after);
+          savedRichRangeRef.current = after.cloneRange();
+        }
+      }
+      syncRichDomToNote('format');
+      setLinkDraft(null);
+      flash(`Linked "${labelText}"`);
+      return;
+    }
+
     const current = activeNote.content;
     const safeStart = Math.min(linkDraft.start, current.length);
     const safeEnd = Math.min(Math.max(linkDraft.end, safeStart), current.length);
@@ -1387,8 +1409,16 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
 
   const insertSnippet = (snippet: string) => {
     if (!activeNote) return;
-    if (editorMode !== 'write') {
-      setEditorMode('write');
+    if (editorMode === 'preview' && richEditorRef.current) {
+      restoreRichSelection();
+      if (snippet.trim() === '---') {
+        document.execCommand('insertHorizontalRule', false);
+      } else {
+        document.execCommand('insertText', false, snippet);
+      }
+      captureRichSelection();
+      syncRichDomToNote('format');
+      return;
     }
     const el = textareaRef.current;
     const current = activeNote.content;
@@ -2085,8 +2115,8 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                   <div className="ml-1 inline-flex rounded-lg border border-[#E5E7EB] bg-[#F3F4F6] p-0.5">
                     {(
                       [
-                        { id: 'write', label: 'Write' },
                         { id: 'preview', label: 'Formatted' },
+                        { id: 'write', label: 'Markdown' },
                       ] as const
                     ).map((m) => (
                       <button
@@ -2578,7 +2608,7 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                     {state.settings.userName}
                   </div>
 
-                  {/* Body Editor or Formatted Markdown Reader */}
+                  {/* Markdown Source Editor OR Live Formatted Rich-Text Editor */}
                   {editorMode === 'write' ? (
                     <textarea
                       ref={textareaRef}
@@ -2617,20 +2647,57 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                       className="w-full resize-y border-none bg-transparent text-[14.5px] leading-[1.75] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none"
                     />
                   ) : (
-                    <div
-                      onDoubleClick={() => setEditorMode('write')}
-                      title="Double-click to edit, or select text and click a toolbar button"
-                      className="min-h-[180px] space-y-1 text-[14px]"
-                    >
-                      {activeNote.content.trim() ? (
-                        activeNote.content
-                          .split('\n')
-                          .map((line, i) => renderFormattedLine(line, i))
-                      ) : (
-                        <p className="text-[13px] text-[#9CA3AF]">
-                          Nothing written yet. Switch to Write to start typing.
-                        </p>
+                    <div className="relative min-h-[220px]">
+                      {!activeNote.content.trim() && (
+                        <div className="pointer-events-none absolute top-0 left-0 text-[14px] text-[#9CA3AF]">
+                          Click anywhere to write &amp; format directly… (Ctrl+B, Ctrl+I, Ctrl+K, Ctrl+Z)
+                        </div>
                       )}
+                      <div
+                        ref={richEditorRef}
+                        contentEditable
+                        suppressContentEditableWarning
+                        role="textbox"
+                        aria-multiline="true"
+                        aria-label="Formatted note editor"
+                        onInput={() => syncRichDomToNote('typing')}
+                        onMouseUp={captureRichSelection}
+                        onKeyUp={captureRichSelection}
+                        onBlur={captureRichSelection}
+                        onClick={(e) => {
+                          const anchor = (e.target as HTMLElement).closest('a');
+                          if (anchor && (e.ctrlKey || e.metaKey)) {
+                            e.preventDefault();
+                            window.open(anchor.href, '_blank', 'noreferrer');
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          const mod = e.ctrlKey || e.metaKey;
+                          if (!mod) return;
+                          const k = e.key.toLowerCase();
+                          if (k === 'z' && !e.shiftKey) {
+                            e.preventDefault();
+                            handleUndoNote();
+                          } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+                            e.preventDefault();
+                            handleRedoNote();
+                          } else if (k === 'b') {
+                            e.preventDefault();
+                            applyInlineWrap('**', '**', 'bold text');
+                          } else if (k === 'i') {
+                            e.preventDefault();
+                            applyInlineWrap('*', '*', 'italic text');
+                          } else if (k === 'u') {
+                            e.preventDefault();
+                            applyInlineWrap('<u>', '</u>', 'underlined');
+                          } else if (k === 'k') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openLinkFormatter();
+                          }
+                        }}
+                        className="min-h-[220px] space-y-1.5 text-[14.5px] leading-[1.75] text-[#111827] focus:outline-none [&_a]:cursor-pointer [&_a]:text-[#4F46E5] [&_a]:underline [&_a]:underline-offset-2 [&_blockquote]:my-2 [&_blockquote]:rounded-xl [&_blockquote]:border [&_blockquote]:border-[#C7D2FE] [&_blockquote]:bg-[#EEF2FF]/75 [&_blockquote]:px-3.5 [&_blockquote]:py-2 [&_blockquote]:text-[13.5px] [&_blockquote]:font-medium [&_blockquote]:text-[#3730A3] [&_code]:rounded [&_code]:bg-[#F3F4F6] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] [&_code]:text-[#4338CA] [&_em]:italic [&_h2]:mt-3 [&_h2]:mb-1 [&_h2]:text-[18px] [&_h2]:font-semibold [&_h2]:tracking-[-0.02em] [&_h2]:text-[#18191B] [&_h3]:mt-2.5 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_h3]:text-[#18191B] [&_h4]:mt-2 [&_h4]:mb-0.5 [&_h4]:text-[13.5px] [&_h4]:font-semibold [&_h4]:text-[#4B5563] [&_hr]:my-4 [&_hr]:border-[#EAECE5] [&_ol]:list-decimal [&_ol]:space-y-0.5 [&_ol]:pl-5 [&_p]:min-h-[1.2em] [&_strong]:font-semibold [&_strong]:text-[#111827] [&_u]:underline [&_u]:decoration-[#4F46E5]/60 [&_u]:underline-offset-2 [&_ul]:list-disc [&_ul]:space-y-0.5 [&_ul]:pl-5"
+                      />
                     </div>
                   )}
 
