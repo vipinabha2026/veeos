@@ -269,6 +269,43 @@ function CadenceShell() {
           </AnimatePresence>
           </div>
         </main>
+
+        {/* Native iOS-style Mobile Bottom Tab Bar */}
+        <nav
+          aria-label="Mobile navigation"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/80 bg-white/90 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className="grid grid-cols-5 h-14 items-center text-[10px] font-medium">
+            {(
+              [
+                ['dashboard', 'Home', '🏠'],
+                ['calendar', 'Calendar', '📅'],
+                ['notes', 'Notes', '📝'],
+                ['finance', 'Finances', '💳'],
+              ] as const
+            ).map(([id, label, icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleSelectView(id)}
+                className={`flex flex-col items-center justify-center gap-0.5 ${
+                  activeView === id ? 'text-indigo-600 font-semibold' : 'text-slate-500'
+                }`}
+              >
+                <span className="text-base leading-none">{icon}</span>
+                <span>{label}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setAiOpen(true)}
+              className="flex flex-col items-center justify-center gap-0.5 text-indigo-600 font-semibold"
+            >
+              <span className="text-base leading-none">🪄</span>
+              <span>Ask AI</span>
+            </button>
+          </div>
+        </nav>
       </div>
 
       <CommandPalette

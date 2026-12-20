@@ -1,0 +1,1886 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>VeeOS — Life & Work OS</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Plus Jakarta Sans & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --canvas: #F7F8FB;
+      --surface: #FFFFFF;
+      --border: #E5E7EB;
+      --text-primary: #0F172A;
+      --text-secondary: #475569;
+      --text-muted: #94A3B8;
+      --indigo: #4F46E5;
+    }
+
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background:
+        radial-gradient(circle at 12% 18%, rgba(224, 231, 255, 0.85) 0%, transparent 42%),
+        radial-gradient(circle at 88% 82%, rgba(209, 250, 229, 0.7) 0%, transparent 40%),
+        linear-gradient(135deg, #F1F5F9 0%, #E2E8F0 100%);
+      color: var(--text-primary);
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      overflow-x: hidden;
+    }
+
+    .font-mono-tab {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Ultra-sleek iPhone 16 Pro Titanium Frame */
+    .phone-frame {
+      width: 100%;
+      max-width: 404px;
+      height: 856px;
+      max-height: calc(100vh - 32px);
+      background: linear-gradient(160deg, #1E293B 0%, #0F172A 45%, #020617 100%);
+      border-radius: 56px;
+      padding: 11px;
+      box-shadow:
+        0 40px 80px -20px rgba(15, 23, 42, 0.42),
+        0 0 0 1px rgba(255, 255, 255, 0.16) inset,
+        0 0 0 3px rgba(15, 23, 42, 0.9),
+        0 12px 30px -8px rgba(15, 23, 42, 0.25);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .phone-screen {
+      flex: 1;
+      background: var(--canvas);
+      border-radius: 45px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06) inset;
+    }
+
+    @media (max-width: 480px) {
+      body {
+        padding: 0;
+        background: var(--canvas);
+      }
+      .phone-frame {
+        max-width: 100%;
+        height: 100dvh;
+        max-height: 100dvh;
+        border-radius: 0;
+        padding: 0;
+        box-shadow: none;
+        background: transparent;
+      }
+      .phone-screen {
+        border-radius: 0;
+      }
+      .dynamic-island-wrap {
+        display: none !important;
+      }
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Elevated Apple/Stripe card feel */
+    .card-elevated {
+      background: #FFFFFF;
+      border: 1px solid rgba(226, 232, 240, 0.92);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 12px -4px rgba(15, 23, 42, 0.04);
+      transition: box-shadow 0.2s ease, transform 0.15s ease, border-color 0.2s ease;
+    }
+    .card-elevated:hover {
+      box-shadow: 0 2px 4px rgba(15, 23, 42, 0.04), 0 8px 20px -6px rgba(15, 23, 42, 0.06);
+    }
+
+    /* Animated Zone Pill Switcher */
+    .zone-pill-wrap {
+      position: relative;
+      display: inline-grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: #F1F5F9;
+      padding: 2.5px;
+      border-radius: 9999px;
+      border: 1px solid #E2E8F0;
+    }
+    .zone-pill-indicator {
+      position: absolute;
+      top: 2.5px;
+      bottom: 2.5px;
+      left: 2.5px;
+      width: calc((100% - 5px) / 3);
+      border-radius: 9999px;
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .zone-pill-btn {
+      position: relative;
+      z-index: 1;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      border-radius: 9999px;
+      transition: color 0.2s ease;
+      white-space: nowrap;
+      text-align: center;
+    }
+
+    /* Hatched ghost block pattern */
+    .ghost-hatch {
+      background: repeating-linear-gradient(
+        -45deg,
+        #F8FAFC,
+        #F8FAFC 6px,
+        #E2E8F0 6px,
+        #E2E8F0 11px
+      );
+    }
+
+    /* Custom wallet range slider */
+    input[type='range'].wallet-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 9999px;
+      background: #E2E8F0;
+      outline: none;
+    }
+    input[type='range'].wallet-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 17px;
+      height: 17px;
+      border-radius: 9999px;
+      background: #0F172A;
+      border: 2.5px solid #FFFFFF;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
+      cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+    input[type='range'].wallet-slider::-webkit-slider-thumb:active {
+      transform: scale(1.15);
+    }
+
+    /* Spring bottom sheet */
+    .sheet-backdrop { transition: opacity 0.24s ease; }
+    .sheet-panel { transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), max-height 0.28s ease; }
+
+    #confetti-canvas {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 95;
+    }
+
+    @keyframes softPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.15); }
+    }
+    .animate-soft-pulse { animation: softPulse 1.4s ease-in-out infinite; }
+
+    .bg-auth-pastel {
+      background: linear-gradient(155deg, #F5F3FF 0%, #F7F8FB 48%, #ECFEFF 100%);
+    }
+    .bg-ai-stream {
+      background: linear-gradient(180deg, #F5F3FF 0%, #FFFFFF 50%, #ECFEFF 100%);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- iPhone 16 Pro Viewport Frame -->
+  <div class="phone-frame" aria-label="VeeOS iOS Mobile Prototype">
+    <div class="phone-screen" id="app-root">
+      <!-- Confetti Overlay Canvas -->
+      <canvas id="confetti-canvas"></canvas>
+
+      <!-- iOS Status Bar + Dynamic Island -->
+      <div class="shrink-0 bg-white/90 backdrop-blur-xl z-40 px-6 pt-2.5 pb-1.5 flex items-center justify-between select-none">
+        <span id="status-time" class="text-[13px] font-bold tracking-tight text-slate-900 tabular-nums">5:25</span>
+        <div class="dynamic-island-wrap w-[112px] h-[28px] bg-slate-950 rounded-full flex items-center justify-between px-3 shadow-inner">
+          <div id="island-focus-dot" class="hidden w-2 h-2 rounded-full bg-indigo-400 animate-soft-pulse"></div>
+          <div class="ml-auto w-2.5 h-2.5 rounded-full bg-slate-800 ring-1 ring-slate-700/70"></div>
+        </div>
+        <div class="flex items-center gap-1.5 text-slate-900">
+          <svg width="15" height="11" viewBox="0 0 16 12" fill="currentColor">
+            <rect x="1" y="8" width="2.5" height="3.5" rx="0.8"/>
+            <rect x="4.8" y="5.8" width="2.5" height="5.7" rx="0.8"/>
+            <rect x="8.6" y="3.5" width="2.5" height="8" rx="0.8"/>
+            <rect x="12.4" y="1" width="2.5" height="10.5" rx="0.8"/>
+          </svg>
+          <div class="flex items-center">
+            <div class="w-[21px] h-[11px] rounded-[3.5px] border border-slate-900/70 p-[1.5px] flex items-center">
+              <div class="w-full h-full bg-slate-900 rounded-[1.5px]"></div>
+            </div>
+            <div class="w-[1.5px] h-[4.5px] bg-slate-900/70 rounded-r-sm ml-[1px]"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sticky Top App Bar -->
+      <header id="top-app-bar" class="shrink-0 bg-white/90 backdrop-blur-xl border-b border-slate-200/80 px-3 py-2 flex items-center justify-between gap-2 z-30">
+        <!-- Animated Zone Switcher Pill -->
+        <div class="zone-pill-wrap" role="tablist" aria-label="Zone Switcher">
+          <div id="zone-pill-indicator" class="zone-pill-indicator"></div>
+          <button onclick="switchZone('work')" data-zone-btn="work" class="zone-pill-btn">Work</button>
+          <button onclick="switchZone('projects')" data-zone-btn="projects" class="zone-pill-btn">Projects</button>
+          <button onclick="switchZone('personal')" data-zone-btn="personal" class="zone-pill-btn">Personal</button>
+        </div>
+
+        <!-- Right Action Icons -->
+        <div class="flex items-center gap-0.5">
+          <button onclick="openSearchOverlay()" title="Search" class="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 active:scale-95 transition">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </button>
+          <button onclick="openNotifications()" title="Notifications" class="relative w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 active:scale-95 transition">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+            <span id="notif-dot" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white"></span>
+          </button>
+          <button onclick="openSettings()" title="Settings" class="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 active:scale-95 transition">
+            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button onclick="openQuickCapture()" title="Quick Capture" class="ml-0.5 w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center hover:bg-slate-800 active:scale-95 transition shadow-sm">
+            <svg width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Active Focus Bar (Floating dark glass banner when timer running) -->
+      <div id="active-focus-bar" class="hidden shrink-0 mx-3 mt-2 rounded-2xl bg-slate-900/95 backdrop-blur-md text-white px-3 py-2.5 z-20 shadow-lg border border-white/10">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="relative w-9 h-9 shrink-0">
+              <svg class="w-9 h-9 -rotate-90" viewBox="0 0 36 36">
+                <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="3"/>
+                <circle id="focus-ring-progress" cx="18" cy="18" r="15" fill="none" stroke="#818CF8" stroke-width="3" stroke-linecap="round" stroke-dasharray="94.25" stroke-dashoffset="0"/>
+              </svg>
+              <span class="absolute inset-0 flex items-center justify-center text-[8px] font-bold text-indigo-300">●</span>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[9.5px] font-bold uppercase tracking-wider text-indigo-300">Focus</span>
+                <span id="focus-timer-display" class="font-mono-tab text-[13px] font-bold text-white">25:00</span>
+              </div>
+              <p id="focus-task-title" class="text-[11.5px] text-slate-300 truncate">Task title</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button onclick="addFiveMinutes()" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10.5px] font-semibold transition">+5m</button>
+            <button onclick="toggleTimerPause()" id="focus-pause-btn" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10.5px] font-semibold transition">Pause</button>
+            <button onclick="completeFocusSession()" class="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-[10.5px] font-semibold transition">Done</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Main Scrollable Viewport -->
+      <main id="main-content" class="flex-1 overflow-y-auto no-scrollbar px-3.5 pt-3 pb-24">
+        <!-- Rendered dynamically -->
+      </main>
+
+      <!-- Frosted Glass Bottom Tab Bar (iOS Safe-Area) -->
+      <nav id="bottom-tab-bar" class="shrink-0 absolute bottom-0 inset-x-0 bg-white/88 backdrop-blur-xl border-t border-slate-200/80 px-2 pt-2 pb-5 z-30 shadow-[0_-4px_20px_rgba(15,23,42,0.04)]">
+        <div id="bottom-tabs-grid" class="grid grid-cols-4 gap-1 items-center"></div>
+        <div class="w-32 h-1 bg-slate-900/20 rounded-full mx-auto mt-2.5"></div>
+      </nav>
+
+      <!-- Auto-Dismissing Toast Container -->
+      <div id="toast-container" class="pointer-events-none absolute top-[102px] inset-x-4 z-[90] flex flex-col items-center gap-2"></div>
+
+      <!-- Reusable Slide-Up Sheet -->
+      <div id="sheet-overlay" class="hidden absolute inset-0 z-50 flex flex-col justify-end">
+        <div id="sheet-backdrop" onclick="closeSheet()" class="sheet-backdrop absolute inset-0 bg-slate-900/45 backdrop-blur-[2px] opacity-0"></div>
+        <div id="sheet-panel" class="sheet-panel relative bg-white rounded-t-[28px] shadow-2xl border-t border-slate-200/90 max-h-[88%] flex flex-col translate-y-full">
+          <div class="shrink-0 pt-2.5 pb-1 flex justify-center">
+            <div class="w-10 h-1 rounded-full bg-slate-300"></div>
+          </div>
+          <div id="sheet-body" class="flex-1 overflow-y-auto no-scrollbar px-4 pb-8"></div>
+        </div>
+      </div>
+
+      <!-- Auth Screen Overlay (Sign In / Sign Up / Forgot Password) -->
+      <div id="auth-overlay" class="hidden absolute inset-0 z-[75] bg-auth-pastel flex flex-col justify-center px-6">
+        <button onclick="closeAuthPreview()" class="absolute top-12 right-5 px-3 py-1.5 rounded-full bg-white/85 border border-slate-200 text-[11px] font-semibold text-slate-600 shadow-sm hover:bg-white">Back to App</button>
+        <div class="bg-white rounded-[24px] border border-slate-200/80 shadow-xl p-6" id="auth-card-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // VeeOS Complete Interactive State
+    // =========================================================================
+    const ZONES = {
+      work: {
+        index: 0,
+        label: 'Work',
+        accent: '#2563EB',
+        bg: '#EFF6FF',
+        border: '#BFDBFE',
+        badge: 'bg-[#EFF6FF] text-[#2563EB] border border-[#BFDBFE]',
+        projects: ['Q4 Strategy', 'Platform Launch', 'Team Ops']
+      },
+      projects: {
+        index: 1,
+        label: 'Projects',
+        accent: '#059669',
+        bg: '#ECFDF5',
+        border: '#A7F3D0',
+        badge: 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]',
+        projects: ['VeeOS App', 'SaaS Micro-Tool', 'Newsletter']
+      },
+      personal: {
+        index: 2,
+        label: 'Personal',
+        accent: '#D97706',
+        bg: '#FFFBEB',
+        border: '#FDE68A',
+        badge: 'bg-[#FFFBEB] text-[#D97706] border border-[#FDE68A]',
+        projects: ['Life Admin', 'Family', 'Health']
+      }
+    };
+
+    const state = {
+      zone: 'work',
+      tab: 'home',
+      energyMode: 'Deep Focus',
+      projectFilter: 'All Projects',
+      viewMode: 'list', // 'list' | 'board' | 'timeline'
+      calendarView: 'day',
+      financeSubTab: 'overview',
+      notesDateFilter: 'This Week',
+      isRecordingVoice: false,
+      authMode: 'signin', // 'signin' | 'signup' | 'forgot'
+      aiScope: 'All Zones',
+      aiExpanded: false,
+      showCmdMenu: false,
+      quickAdd: { priority: 'Medium', focus: 'Steady Focus', duration: 30 },
+      unreadNotifs: [
+        { id: 'n1', title: 'Google Calendar Synced', sub: '6 events up to date with ghost block privacy.', tone: 'emerald' },
+        { id: 'n2', title: 'AI Daily Briefing Ready', sub: 'Tap Ask AI to review today’s focus blocks.', tone: 'indigo' }
+      ],
+
+      timer: {
+        activeTaskId: null,
+        totalSeconds: 1500,
+        remainingSeconds: 1500,
+        running: false,
+        intervalId: null
+      },
+
+      tasks: [
+        // WORK
+        { id: 't1', zone: 'work', title: 'Finalize Q4 product roadmap deck', project: 'Q4 Strategy', priority: 'Urgent', focus: 'Deep Focus', duration: 45, status: 'active', due: 'Today', notes: 'Include revenue sensitivity slide and engineering milestones.', comments: [{ ts: '09:15 AM', text: 'Shared draft with VP Product for early review.' }], attachments: [{ label: 'Roadmap_Q4_v3.pdf', type: 'URL' }], expense: null },
+        { id: 't2', zone: 'work', title: 'Review API latency alert post-mortem', project: 'Platform Launch', priority: 'High', focus: 'Steady Focus', duration: 30, status: 'active', due: 'Today', notes: 'Check p99 spikes around 14:00 IST during batch sync.', comments: [], attachments: [], expense: null },
+        { id: 't3', zone: 'work', title: 'Approve 2 engineering PRs & release notes', project: 'Team Ops', priority: 'Medium', focus: 'Quick & Easy', duration: 15, status: 'active', due: 'Today', notes: '', comments: [], attachments: [], expense: null },
+        { id: 't4', zone: 'work', title: 'Prepare weekly exec summary bullet points', project: 'Q4 Strategy', priority: 'Low', focus: 'Steady Focus', duration: 20, status: 'parked', due: 'Tomorrow', notes: '', comments: [], attachments: [], expense: null },
+
+        // PROJECTS
+        { id: 'p1', zone: 'projects', title: 'Ship iOS Focus Timer SVG ring animation', project: 'VeeOS App', priority: 'Urgent', focus: 'Deep Focus', duration: 40, status: 'active', due: 'Today', notes: 'Smooth transition to emerald green at 100%.', comments: [{ ts: 'Yesterday', text: 'Tested on iPhone 16 Pro frame — crisp.' }], attachments: [{ label: 'Figma Spec', type: 'URL' }], expense: { amount: 0, wallet: 'Travel & Fun', status: 'Planned' } },
+        { id: 'p2', zone: 'projects', title: 'Renew Vercel Pro & custom domain DNS', project: 'SaaS Micro-Tool', priority: 'High', focus: 'Quick & Easy', duration: 15, status: 'active', due: 'Dec 22', notes: 'Switch billing to annual plan for 20% discount.', comments: [], attachments: [], expense: { amount: 1850, wallet: 'Home & Bills', status: 'Planned' } },
+        { id: 'p3', zone: 'projects', title: 'Draft Issue #14: Calm Personal OS design', project: 'Newsletter', priority: 'Medium', focus: 'Deep Focus', duration: 35, status: 'active', due: 'Dec 24', notes: 'Outline zone isolation principle and cognitive load savings.', comments: [], attachments: [], expense: null },
+        { id: 'p4', zone: 'projects', title: 'Set up Stripe webhook retry handler', project: 'SaaS Micro-Tool', priority: 'Medium', focus: 'Steady Focus', duration: 25, status: 'parked', due: 'Next Week', notes: '', comments: [], attachments: [], expense: null },
+
+        // PERSONAL
+        { id: 'h1', zone: 'personal', title: 'Book annual health checkup for parents', project: 'Family', priority: 'High', focus: 'Quick & Easy', duration: 15, status: 'active', due: 'Today', notes: 'Compare morning home-collection packages.', comments: [], attachments: [], expense: { amount: 4200, wallet: 'Home & Bills', status: 'Planned' } },
+        { id: 'h2', zone: 'personal', title: 'Review monthly SIP & tax-saver ELSS', project: 'Life Admin', priority: 'High', focus: 'Deep Focus', duration: 30, status: 'active', due: 'Dec 23', notes: 'Verify Section 80C headroom before March.', comments: [], attachments: [], expense: { amount: 25000, wallet: 'Investments & SIP', status: 'Paid' } },
+        { id: 'h3', zone: 'personal', title: 'Grocery run & meal prep list for week', project: 'Health', priority: 'Medium', focus: 'Steady Focus', duration: 25, status: 'active', due: 'Today', notes: 'Oats, berries, paneer, spinach, cold brew.', comments: [], attachments: [], expense: { amount: 1650, wallet: 'Groceries & Dining', status: 'Planned' } }
+      ],
+
+      events: [
+        { id: 'e1', zone: 'work', title: 'Exec Roadmap Sync', start: '09:30', end: '10:30' },
+        { id: 'e2', zone: 'work', title: 'Deep Work: Q4 Deck', start: '11:00', end: '12:30' },
+        { id: 'e3', zone: 'projects', title: 'VeeOS Prototype Sprint', start: '14:00', end: '15:30' },
+        { id: 'e4', zone: 'work', title: '1:1 Design Lead', start: '16:00', end: '16:45' },
+        { id: 'e5', zone: 'personal', title: 'Evening Run & Mobility', start: '18:00', end: '19:00' },
+        { id: 'e6', zone: 'personal', title: 'Family Dinner', start: '20:00', end: '21:00' }
+      ],
+
+      notes: [
+        { id: 'n1', zone: 'work', title: 'Q4 Priorities & OKRs', date: 'Dec 20, 2026', body: '1. Cut onboarding time by 35%.\n2. Stabilize p99 API latency under 220ms.\n3. Finalize enterprise SSO rollout.', tag: 'Strategy' },
+        { id: 'n2', zone: 'work', title: 'Sync Notes — Platform Ops', date: 'Dec 18, 2026', body: 'Agreed to move nightly analytics batch window to 02:00 IST to avoid user peak.', tag: 'Meeting' },
+        { id: 'n3', zone: 'projects', title: 'VeeOS Design Principles', date: 'Dec 20, 2026', body: 'Single-user calm UI. Zero avatar stacks. Every zone acts like its own focused workspace.', tag: 'Product' },
+        { id: 'n4', zone: 'projects', title: 'Micro-Tool Pricing Ideas', date: 'Dec 17, 2026', body: 'Keep one simple ₹499/mo or $9/mo tier. Offer lifetime deal only for first 50 founders.', tag: 'Growth' },
+        { id: 'n5', zone: 'personal', title: 'Goa Trip Packing Checklist', date: 'Dec 19, 2026', body: 'Sunscreen, linen shirts, Kindle, Polaroid film, AirPods, portable charger.', tag: 'Travel' },
+        { id: 'n6', zone: 'personal', title: 'Home Renovation Notes', date: 'Dec 15, 2026', body: 'Warm oak flooring for study room. Matte black recessed lighting fixtures.', tag: 'Home' }
+      ],
+
+      finances: {
+        monthlyIncome: 195000,
+        incomeSplits: [
+          { id: 'inc1', label: 'Primary Salary', amount: 145000, done: true },
+          { id: 'inc2', label: 'Partner Contribution', amount: 35000, done: true },
+          { id: 'inc3', label: 'Side Projects', amount: 15000, done: false }
+        ],
+        transactions: [
+          { id: 'tx1', title: 'Whole Foods / Organic Grocery', amount: -3420, date: 'Dec 19', wallet: 'Groceries & Dining' },
+          { id: 'tx2', title: 'HDFC Mutual Fund SIP', amount: -25000, date: 'Dec 15', wallet: 'Investments & SIP' },
+          { id: 'tx3', title: 'Home Wi-Fi & Fiber', amount: -1199, date: 'Dec 12', wallet: 'Home & Bills' },
+          { id: 'tx4', title: 'SaaS Micro-Tool Payout', amount: 15000, date: 'Dec 10', wallet: 'Income' }
+        ],
+        accounts: [
+          { id: 'a1', bank: 'HDFC Bank', type: 'Savings · ••4821', balance: 412500, upi: 'Active' },
+          { id: 'a2', bank: 'ICICI Wealth', type: 'Salary · ••9014', balance: 185200, upi: 'Active' },
+          { id: 'a3', bank: 'SBI Reserve', type: 'FD Linked · ••3310', balance: 650000, upi: 'Locked (No UPI)' }
+        ],
+        wallets: [
+          { id: 'w1', name: 'Home & Bills', color: '#4F46E5', pct: 30, spent: 42000 },
+          { id: 'w2', name: 'Groceries & Dining', color: '#D97706', pct: 15, spent: 21400 },
+          { id: 'w3', name: 'Investments & SIP', color: '#059669', pct: 35, spent: 68250 },
+          { id: 'w4', name: 'Travel & Fun', color: '#7C3AED', pct: 20, spent: 41200 }
+        ],
+        goals: [
+          { name: 'Emergency Fund', current: 540000, target: 600000, monthly: 15000, color: '#059669' },
+          { name: 'Travel & Holidays', current: 95000, target: 150000, monthly: 10000, color: '#4F46E5' },
+          { name: 'Home Construction', current: 320000, target: 1000000, monthly: 25000, color: '#D97706' }
+        ],
+        holdings: [
+          { id: 'hl1', name: 'Nifty 50 Index Fund', units: '1,240', value: 842000, gainPct: '+14.8%' },
+          { id: 'hl2', name: 'PPFAS Flexi Cap', units: '610', value: 495000, gainPct: '+18.2%' },
+          { id: 'hl3', name: 'Sovereign Gold Bonds', units: '12g', value: 91200, gainPct: '+22.4%' }
+        ]
+      },
+
+      birthdays: [
+        { id: 'b1', person: 'Ananya (Birthday)', date: 'Dec 28', idea: 'Kindle Paperwhite + Sleeve', budget: 14000, actual: 13499, status: 'Planned' },
+        { id: 'b2', person: 'Parents Anniversary', date: 'Jan 12', idea: 'Weekend Spa Stay', budget: 20000, actual: 0, status: 'Idea' },
+        { id: 'b3', person: 'Rohan (Housewarming)', date: 'Dec 21', idea: 'Ceramic Coffee Set', budget: 3500, actual: 3200, status: 'Planned' }
+      ],
+
+      spaces: [
+        { id: 's1', name: 'Home & Tenants', icon: '🏠', badge: '₹28k Due', items: [
+          { id: 'si1', text: 'Collect December rent from 2nd floor', done: false },
+          { id: 'si2', text: 'Renew water purifier AMC', done: true }
+        ]},
+        { id: 's2', name: 'Trips & Travel', icon: '✈️', badge: 'Goa Jan', items: [
+          { id: 'si3', text: 'Book return flights for Jan 18', done: false },
+          { id: 'si4', text: 'Reserve beachfront stay', done: true }
+        ]},
+        { id: 's3', name: 'Wishlist & Movies', icon: '🎬', badge: 'Watchlist', items: [
+          { id: 'si5', text: 'Dune: Part Two (4K rewatch)', done: false },
+          { id: 'si6', text: 'Buy ergonomic monitor arm', done: false }
+        ]},
+        { id: 's4', name: 'Gardening', icon: '🌿', badge: 'Water Tue', items: [
+          { id: 'si7', text: 'Trim basil & mint pots', done: false }
+        ]},
+        { id: 's5', name: 'Health & Wellness', icon: '💪', badge: '5x/wk', items: [
+          { id: 'si8', text: 'Book full-body lipid profile', done: false }
+        ]},
+        { id: 's6', name: 'Vehicle & Commute', icon: '🚗', badge: 'Service Mar', items: [
+          { id: 'si9', text: 'Check tire pressure & FASTag balance', done: true }
+        ]},
+        { id: 's7', name: 'Cooking & Groceries', icon: '🥗', badge: '₹1,650', items: [
+          { id: 'si10', text: 'Oats, paneer, spinach, cold brew', done: false }
+        ]}
+      ],
+
+      aiMessages: [
+        {
+          role: 'assistant',
+          ts: '5:18 PM',
+          headline: 'Today’s Focus Briefing',
+          reply: 'You have 2 high-leverage Deep Focus tasks left and a clear 90-minute window before 6 PM.',
+          highlight: { label: 'Net Surplus (Dec)', value: '₹72,400 · +12%' },
+          actionCard: {
+            id: 'ac1',
+            type: 'schedule',
+            title: 'Block 45m for “Finalize Q4 roadmap deck”',
+            subtitle: 'Calendar · Work Zone · 17:30 – 18:15',
+            status: 'pending'
+          }
+        }
+      ]
+    };
+
+    // =========================================================================
+    // Utilities: INR Formatter, Web Audio Chimes, Toast, Confetti
+    // =========================================================================
+    function formatINR(num) {
+      const abs = Math.abs(Math.round(num));
+      return (num < 0 ? '-₹' : '₹') + abs.toLocaleString('en-IN');
+    }
+
+    function playChime(type = 'success') {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        const notes = type === 'celebrate' ? [523.25, 659.25, 783.99, 1046.5] : type === 'add5' ? [440, 554.37] : [587.33, 880];
+        notes.forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + i * 0.08);
+          gain.gain.setValueAtTime(0.001, now + i * 0.08);
+          gain.gain.exponentialRampToValueAtTime(0.09, now + i * 0.08 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.08 + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + i * 0.08);
+          osc.stop(now + i * 0.08 + 0.38);
+        });
+      } catch (e) {}
+    }
+
+    function showToast(msg, tone = 'dark') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const toneClass = tone === 'emerald'
+        ? 'bg-emerald-600 text-white border-emerald-500'
+        : tone === 'indigo'
+        ? 'bg-indigo-600 text-white border-indigo-500'
+        : tone === 'rose'
+        ? 'bg-rose-600 text-white border-rose-500'
+        : 'bg-slate-900 text-white border-slate-800';
+      el.className = `px-3.5 py-2 rounded-full text-[11.5px] font-semibold shadow-lg border transition-all duration-300 opacity-0 -translate-y-2 ${toneClass}`;
+      el.textContent = msg;
+      container.appendChild(el);
+      requestAnimationFrame(() => el.classList.remove('opacity-0', '-translate-y-2'));
+      setTimeout(() => {
+        el.classList.add('opacity-0', '-translate-y-2');
+        setTimeout(() => el.remove(), 300);
+      }, 2200);
+    }
+
+    function launchConfetti() {
+      const canvas = document.getElementById('confetti-canvas');
+      const ctx = canvas.getContext('2d');
+      canvas.width = canvas.offsetWidth || 380;
+      canvas.height = canvas.offsetHeight || 820;
+      const colors = ['#4F46E5', '#059669', '#D97706', '#EC4899', '#2563EB', '#F59E0B'];
+      const particles = Array.from({ length: 70 }, () => ({
+        x: canvas.width / 2 + (Math.random() - 0.5) * 90,
+        y: canvas.height * 0.38,
+        vx: (Math.random() - 0.5) * 9,
+        vy: -Math.random() * 8 - 3,
+        size: Math.random() * 6 + 3,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        life: 90 + Math.random() * 35
+      }));
+      function frame() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        let alive = false;
+        particles.forEach(p => {
+          if (p.life <= 0) return;
+          alive = true;
+          p.x += p.vx; p.y += p.vy; p.vy += 0.25; p.life -= 1;
+          ctx.globalAlpha = Math.max(0, p.life / 90);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(p.x, p.y, p.size, p.size * 0.65);
+        });
+        if (alive) requestAnimationFrame(frame);
+        else ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      frame();
+    }
+
+    // =========================================================================
+    // Zone & Tab Navigation
+    // =========================================================================
+    function switchZone(newZone) {
+      state.zone = newZone;
+      if (newZone !== 'personal' && state.tab === 'finances') state.tab = 'home';
+      state.projectFilter = 'All Projects';
+      renderAll();
+      showToast(`Switched to ${ZONES[newZone].label} Zone`);
+    }
+
+    function switchTab(newTab) {
+      if (newTab === 'ai') { openAskAISheet(); return; }
+      state.tab = newTab;
+      renderAll();
+    }
+
+    function renderTopZonePills() {
+      const z = ZONES[state.zone];
+      const indicator = document.getElementById('zone-pill-indicator');
+      if (indicator) {
+        indicator.style.transform = `translateX(${z.index * 100}%)`;
+        indicator.style.backgroundColor = z.bg;
+        indicator.style.border = `1px solid ${z.border}`;
+        indicator.style.boxShadow = '0 1px 3px rgba(15,23,42,0.06)';
+      }
+      document.querySelectorAll('[data-zone-btn]').forEach(btn => {
+        const key = btn.getAttribute('data-zone-btn');
+        btn.style.color = key === state.zone ? ZONES[key].accent : '#64748B';
+      });
+    }
+
+    function renderBottomTabs() {
+      const showFinances = state.zone === 'personal';
+      const grid = document.getElementById('bottom-tabs-grid');
+      grid.className = showFinances ? 'grid grid-cols-5 gap-1 items-center' : 'grid grid-cols-4 gap-1 items-center';
+      const tabs = [
+        { id: 'home', label: 'Home', icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>' },
+        { id: 'calendar', label: 'Calendar', icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>' },
+        { id: 'notes', label: 'Notes', icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>' }
+      ];
+      if (showFinances) tabs.push({ id: 'finances', label: 'Finances', icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>' });
+      tabs.push({ id: 'ai', label: 'Ask AI', icon: '<span class="text-[17px] leading-none">🪄</span>' });
+
+      grid.innerHTML = tabs.map(t => {
+        const active = state.tab === t.id;
+        return `
+          <button onclick="switchTab('${t.id}')" class="flex flex-col items-center justify-center py-1 rounded-xl transition active:scale-95 ${active ? 'text-indigo-600' : 'text-slate-500 hover:text-slate-800'}">
+            ${t.icon}
+            <span class="text-[10.5px] mt-0.5 ${active ? 'font-bold' : 'font-medium'}">${t.label}</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // Active Focus Timer
+    // =========================================================================
+    function startTaskTimer(taskId) {
+      const task = state.tasks.find(t => t.id === taskId);
+      if (!task) return;
+      if (state.timer.intervalId) clearInterval(state.timer.intervalId);
+      state.timer = {
+        activeTaskId: task.id,
+        totalSeconds: task.duration * 60,
+        remainingSeconds: task.duration * 60,
+        running: true,
+        intervalId: setInterval(() => {
+          if (!state.timer.running) return;
+          if (state.timer.remainingSeconds > 0) {
+            state.timer.remainingSeconds -= 1;
+            updateFocusBarUI();
+          } else completeFocusSession();
+        }, 1000)
+      };
+      updateFocusBarUI();
+      showToast(`Started: ${task.title}`, 'indigo');
+      renderMainContent();
+    }
+
+    function toggleTimerPause() {
+      state.timer.running = !state.timer.running;
+      updateFocusBarUI();
+      showToast(state.timer.running ? 'Timer resumed' : 'Timer paused');
+      renderMainContent();
+    }
+
+    function addFiveMinutes() {
+      state.timer.totalSeconds += 300;
+      state.timer.remainingSeconds += 300;
+      playChime('add5');
+      updateFocusBarUI();
+      showToast('+5m added to focus session', 'indigo');
+    }
+
+    function completeFocusSession() {
+      if (state.timer.intervalId) clearInterval(state.timer.intervalId);
+      const task = state.tasks.find(t => t.id === state.timer.activeTaskId);
+      if (task) task.status = 'completed';
+      const ring = document.getElementById('focus-ring-progress');
+      if (ring) { ring.style.stroke = '#10B981'; ring.style.strokeDashoffset = '0'; }
+      playChime('success');
+      showToast('Session complete! Great work 🎉', 'emerald');
+      state.timer.running = false;
+      state.timer.activeTaskId = null;
+      setTimeout(() => { updateFocusBarUI(); renderMainContent(); }, 900);
+    }
+
+    function updateFocusBarUI() {
+      const bar = document.getElementById('active-focus-bar');
+      const dot = document.getElementById('island-focus-dot');
+      if (!state.timer.activeTaskId) {
+        bar.classList.add('hidden');
+        if (dot) dot.classList.add('hidden');
+        return;
+      }
+      const task = state.tasks.find(t => t.id === state.timer.activeTaskId);
+      bar.classList.remove('hidden');
+      if (dot) dot.classList.remove('hidden');
+      const mins = String(Math.floor(state.timer.remainingSeconds / 60)).padStart(2, '0');
+      const secs = String(state.timer.remainingSeconds % 60).padStart(2, '0');
+      document.getElementById('focus-timer-display').textContent = `${mins}:${secs}`;
+      document.getElementById('focus-task-title').textContent = task ? task.title : 'Focus Task';
+      document.getElementById('focus-pause-btn').textContent = state.timer.running ? 'Pause' : 'Resume';
+      const pct = Math.max(0, Math.min(1, 1 - state.timer.remainingSeconds / Math.max(1, state.timer.totalSeconds)));
+      const ring = document.getElementById('focus-ring-progress');
+      ring.style.strokeDashoffset = String(94.25 * (1 - pct));
+      ring.style.stroke = pct >= 1 ? '#10B981' : '#818CF8';
+    }
+
+    function blockTaskTime(taskId) {
+      const task = state.tasks.find(t => t.id === taskId);
+      if (!task) return;
+      state.events.push({ id: 'ev_' + Date.now(), zone: task.zone, title: task.title, start: '17:30', end: '18:00' });
+      playChime('add5');
+      showToast('Blocked 17:30 on Calendar', 'indigo');
+    }
+
+    // =========================================================================
+    // Screen Renderers
+    // =========================================================================
+    function renderAll() {
+      renderTopZonePills();
+      renderBottomTabs();
+      updateFocusBarUI();
+      renderMainContent();
+    }
+
+    function renderMainContent() {
+      const el = document.getElementById('main-content');
+      if (state.tab === 'home') el.innerHTML = renderHomeScreen();
+      else if (state.tab === 'calendar') el.innerHTML = renderCalendarScreen();
+      else if (state.tab === 'notes') el.innerHTML = renderNotesScreen();
+      else if (state.tab === 'finances') el.innerHTML = renderFinancesScreen();
+    }
+
+    // ---------- HOME TAB ----------
+    function renderHomeScreen() {
+      const zoneMeta = ZONES[state.zone];
+      let zoneTasks = state.tasks.filter(t => t.zone === state.zone);
+      if (state.zone === 'projects' && state.projectFilter !== 'All Projects') {
+        zoneTasks = zoneTasks.filter(t => t.project === state.projectFilter);
+      }
+      const activeTasks = zoneTasks.filter(t => t.status === 'active');
+      const recommended = activeTasks.filter(t => t.focus === state.energyMode).slice(0, 2);
+      const fallbackRec = recommended.length ? recommended : activeTasks.slice(0, 1);
+
+      const priorityPill = (p) => {
+        if (p === 'Urgent') return 'bg-rose-50 text-rose-600 border-rose-200';
+        if (p === 'High') return 'bg-amber-50 text-amber-700 border-amber-200';
+        if (p === 'Medium') return 'bg-slate-100 text-slate-600 border-slate-200';
+        return 'bg-slate-50 text-slate-500 border-slate-200';
+      };
+
+      return `
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Sun, Dec 20 · ${zoneMeta.label} Zone</p>
+            <h1 class="text-[20px] font-extrabold text-slate-900 tracking-tight">${state.zone === 'work' ? 'Work Execution' : state.zone === 'projects' ? 'Side Projects' : 'Personal & Life'}</h1>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold ${zoneMeta.badge} tabular-nums">${activeTasks.length} active</span>
+        </div>
+
+        <!-- Consider First Card -->
+        <section class="card-elevated rounded-[20px] p-3.5 mb-3.5 border-indigo-200/70 bg-gradient-to-br from-indigo-50/60 via-white to-white">
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[14px]">🪄</span>
+              <h2 class="text-[13.5px] font-bold text-slate-900">Consider First</h2>
+            </div>
+            <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">AI Ranked</span>
+          </div>
+          <div class="flex items-center gap-1.5 mb-2.5 overflow-x-auto no-scrollbar">
+            ${['Deep Focus', 'Steady Focus', 'Quick & Easy'].map(mode => `
+              <button onclick="state.energyMode='${mode}';renderMainContent()" class="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${state.energyMode === mode ? 'bg-slate-900 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'}">${mode}</button>
+            `).join('')}
+          </div>
+          ${fallbackRec.length ? fallbackRec.map(t => `
+            <div class="flex items-center justify-between gap-2 py-2 border-t border-slate-100">
+              <div class="min-w-0">
+                <p class="text-[13px] font-semibold text-slate-900 truncate">${t.title}</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">${t.project} · <span class="tabular-nums font-medium">${t.duration}m</span></p>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button onclick="blockTaskTime('${t.id}')" class="px-2 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10.5px] font-semibold hover:bg-indigo-100">Block</button>
+                <button onclick="startTaskTimer('${t.id}')" class="px-2.5 py-1.5 rounded-xl bg-slate-900 text-white text-[10.5px] font-semibold hover:bg-slate-800 active:scale-95 transition">Start</button>
+              </div>
+            </div>
+          `).join('') : `<p class="text-[12px] text-slate-500 py-1">All clear for ${state.energyMode}.</p>`}
+        </section>
+
+        <!-- Work & Projects 3-Tab Toolbar (List | Board | Timeline) -->
+        ${(state.zone === 'work' || state.zone === 'projects') ? `
+          <div class="flex items-center justify-between gap-2 mb-2.5">
+            <div class="inline-flex bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+              ${['list', 'board', 'timeline'].map(vm => `
+                <button onclick="state.viewMode='${vm}';renderMainContent()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize transition ${state.viewMode === vm ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">${vm}</button>
+              `).join('')}
+            </div>
+            ${state.zone === 'projects' ? `
+              <button onclick="openProjectManager()" class="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">Manage</button>
+            ` : `<span class="text-[10.5px] font-medium text-slate-400">Workspace View</span>`}
+          </div>
+          ${state.zone === 'projects' ? `
+            <div class="flex items-center gap-1.5 mb-3 overflow-x-auto no-scrollbar">
+              ${['All Projects', ...ZONES.projects.projects].map(pf => `
+                <button onclick="state.projectFilter='${pf}';renderMainContent()" class="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${state.projectFilter === pf ? 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]' : 'bg-white text-slate-600 border border-slate-200'}">${pf}</button>
+              `).join('')}
+            </div>
+          ` : ''}
+        ` : ''}
+
+        <!-- Quick-Add Bar with clickable inline pills -->
+        <form onsubmit="handleQuickAdd(event)" class="card-elevated rounded-[18px] p-2.5 mb-3.5">
+          <div class="flex items-center gap-2">
+            <input id="quick-add-input" type="text" placeholder="+ Add a task to ${zoneMeta.label}..." class="flex-1 bg-transparent px-1.5 py-1 text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none" />
+            <button type="submit" class="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-[11.5px] font-semibold hover:bg-slate-800 active:scale-95 transition">Add</button>
+          </div>
+          <div class="flex items-center gap-1.5 mt-2 pt-2 border-t border-slate-100">
+            <button type="button" onclick="cycleQuickPriority()" class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-600">${state.quickAdd.priority}</button>
+            <button type="button" onclick="cycleQuickFocus()" class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-indigo-50 text-indigo-600">${state.quickAdd.focus}</button>
+            <button type="button" onclick="cycleQuickDuration()" class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-600 tabular-nums">${state.quickAdd.duration}m</button>
+          </div>
+        </form>
+
+        <!-- Focus Queue Body -->
+        ${state.viewMode === 'board' && state.zone !== 'personal' ? renderBoardView(zoneTasks)
+          : state.viewMode === 'timeline' && state.zone !== 'personal' ? renderTimelineView(zoneTasks)
+          : `
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-[15px] font-bold text-slate-900">Focus Queue</h2>
+            <span class="text-[11px] text-slate-500 font-medium">${activeTasks.length} pending</span>
+          </div>
+          <div class="space-y-2.5">
+            ${zoneTasks.filter(t => t.status !== 'parked').map(t => {
+              const isDone = t.status === 'completed';
+              const isRunning = state.timer.activeTaskId === t.id && state.timer.running;
+              return `
+                <article class="card-elevated rounded-[18px] p-3 ${isDone ? 'opacity-60' : ''}">
+                  <div class="flex items-start gap-2.5">
+                    <button onclick="toggleTaskComplete('${t.id}')" class="mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${isDone ? 'bg-emerald-500 border-emerald-500 text-white' : 'border-slate-300 bg-white hover:border-slate-400'}">
+                      ${isDone ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
+                    </button>
+                    <div class="flex-1 min-w-0">
+                      <p class="text-[13.5px] font-semibold text-slate-900 leading-snug ${isDone ? 'line-through text-slate-500' : ''}">${t.title}</p>
+                      <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        <span class="px-2 py-0.5 rounded-full text-[10.5px] font-medium ${zoneMeta.badge}">${t.project}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${priorityPill(t.priority)}">${t.priority}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-slate-100 text-slate-600 tabular-nums">${t.duration}m</span>
+                        ${t.expense && t.expense.status === 'Paid' ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Synced ₹</span>' : ''}
+                      </div>
+                      <div class="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-100">
+                        <div class="flex items-center gap-1.5">
+                          <button onclick="${isRunning ? 'toggleTimerPause()' : `startTaskTimer('${t.id}')`}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${isRunning ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-white hover:bg-slate-800'}">${isRunning ? 'Pause' : 'Start Now'}</button>
+                          <button onclick="snoozeTask()" class="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-600 hover:bg-slate-200">Snooze</button>
+                          <button onclick="parkTask('${t.id}')" class="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-600 hover:bg-slate-200">Park</button>
+                        </div>
+                        <button onclick="openTaskDetail('${t.id}')" title="Edit task" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              `;
+            }).join('')}
+          </div>
+        `}
+
+        <!-- Personal Zone: Birthdays & Events + 7 Spaces -->
+        ${state.zone === 'personal' ? `
+          <section class="mt-5">
+            <div class="flex items-center justify-between mb-2">
+              <h2 class="text-[15px] font-bold text-slate-900">Birthdays &amp; Events</h2>
+              <button onclick="openAddBirthdayModal()" class="px-2.5 py-1 rounded-full bg-violet-50 text-violet-700 border border-violet-200 text-[11px] font-semibold">+ Add Event</button>
+            </div>
+            <div class="space-y-2">
+              ${state.birthdays.map(b => `
+                <div class="card-elevated rounded-[18px] p-3">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <p class="text-[13px] font-semibold text-slate-900">${b.person}</p>
+                      <p class="text-[11px] text-slate-500">${b.date} · ${b.idea}</p>
+                    </div>
+                    <span class="text-[11px] font-semibold text-slate-700 tabular-nums">${formatINR(b.budget)}</span>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 mt-2.5">
+                    <div class="inline-flex bg-slate-100 p-0.5 rounded-full border border-slate-200/80">
+                      ${['Idea', 'Planned', 'Purchased'].map(st => `
+                        <button onclick="updateBirthdayStatus('${b.id}', '${st}')" class="px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold transition ${b.status === st ? (st === 'Purchased' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white text-slate-900 shadow-sm') : 'text-slate-500'}">${st}</button>
+                      `).join('')}
+                    </div>
+                    <div class="flex items-center gap-1">
+                      <span class="text-[10.5px] text-slate-500">₹</span>
+                      <input type="number" value="${b.actual}" onchange="updateBirthdayActual('${b.id}', this.value)" class="w-16 px-1.5 py-0.5 rounded-lg border border-slate-200 text-[11px] font-semibold tabular-nums text-right" />
+                    </div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
+          <section class="mt-5">
+            <h2 class="text-[15px] font-bold text-slate-900 mb-2">7 Personal Spaces</h2>
+            <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+              ${state.spaces.map(sp => `
+                <button onclick="openSpaceDrawer('${sp.id}')" class="shrink-0 w-[134px] card-elevated rounded-[16px] p-2.5 text-left hover:border-amber-300">
+                  <div class="text-[18px] mb-1">${sp.icon}</div>
+                  <p class="text-[12px] font-semibold text-slate-900 truncate">${sp.name}</p>
+                  <p class="text-[10.5px] text-slate-500 mt-0.5">${sp.items.length} items</p>
+                  <span class="inline-block mt-1.5 px-2 py-0.5 rounded-full bg-[#FFFBEB] text-[#D97706] border border-[#FDE68A] text-[10px] font-semibold">${sp.badge}</span>
+                </button>
+              `).join('')}
+            </div>
+          </section>
+        ` : ''}
+      `;
+    }
+
+    function renderBoardView(tasks) {
+      const cols = [
+        { label: 'Waiting', items: tasks.filter(t => t.status === 'parked') },
+        { label: 'Next Steps', items: tasks.filter(t => t.status === 'active') },
+        { label: 'Completed', items: tasks.filter(t => t.status === 'completed') }
+      ];
+      return `
+        <div class="flex gap-2.5 overflow-x-auto no-scrollbar pb-2">
+          ${cols.map(c => `
+            <div class="shrink-0 w-[228px] bg-slate-100/90 rounded-[18px] p-2.5 border border-slate-200/80">
+              <div class="flex items-center justify-between mb-2 px-1">
+                <span class="text-[12px] font-bold text-slate-700">${c.label}</span>
+                <span class="text-[10.5px] font-semibold bg-white px-2 py-0.5 rounded-full text-slate-500 border border-slate-200">${c.items.length}</span>
+              </div>
+              <div class="space-y-2">
+                ${c.items.length ? c.items.map(t => `
+                  <div onclick="openTaskDetail('${t.id}')" class="bg-white rounded-[14px] p-2.5 border border-slate-200 shadow-sm cursor-pointer hover:border-indigo-300">
+                    <p class="text-[12.5px] font-semibold text-slate-900 leading-snug">${t.title}</p>
+                    <p class="text-[10.5px] font-medium mt-1" style="color:${ZONES[t.zone].accent}">${t.project} · ${t.duration}m</p>
+                  </div>
+                `).join('') : `<p class="text-[11px] text-slate-400 px-1 py-2">Empty</p>`}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function renderTimelineView(tasks) {
+      return `
+        <div class="card-elevated rounded-[18px] p-3 space-y-3">
+          ${tasks.map((t, i) => `
+            <div class="flex items-center gap-3">
+              <span class="font-mono-tab text-[11px] font-semibold text-slate-500 w-12 shrink-0">Day ${i + 1}</span>
+              <div onclick="openTaskDetail('${t.id}')" class="flex-1 px-3 py-2 rounded-xl border cursor-pointer ${ZONES[t.zone].badge}">
+                <p class="text-[12.5px] font-semibold text-slate-900">${t.title}</p>
+                <p class="text-[10.5px] opacity-80">${t.due} · ${t.duration}m</p>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // ---------- CALENDAR TAB ----------
+    function renderCalendarScreen() {
+      const zoneMeta = ZONES[state.zone];
+      return `
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">2-Way Sync Active</p>
+            <h1 class="text-[20px] font-extrabold text-slate-900 tracking-tight">Calendar</h1>
+          </div>
+          <button onclick="showToast('Synced Google Calendar & Tasks', 'emerald')" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold active:scale-95 transition">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Sync Now
+          </button>
+        </div>
+        <div class="flex items-center justify-between mb-3">
+          <div class="inline-flex bg-slate-100 p-0.5 rounded-full border border-slate-200">
+            <button onclick="state.calendarView='day';renderMainContent()" class="px-3 py-1 rounded-full text-[11.5px] font-semibold ${state.calendarView === 'day' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">Day</button>
+            <button onclick="state.calendarView='week';renderMainContent()" class="px-3 py-1 rounded-full text-[11.5px] font-semibold ${state.calendarView === 'week' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">Week</button>
+          </div>
+          <span class="text-[11px] text-slate-500 font-medium">Ghost blocks active</span>
+        </div>
+        <div class="card-elevated rounded-[20px] p-3 space-y-2.5">
+          ${state.events.map(ev => {
+            const isSameZone = ev.zone === state.zone;
+            return `
+              <div class="flex items-stretch gap-3">
+                <div class="w-12 shrink-0 text-right pt-1">
+                  <p class="font-mono-tab text-[11px] font-semibold text-slate-700">${ev.start}</p>
+                  <p class="font-mono-tab text-[10px] text-slate-400">${ev.end}</p>
+                </div>
+                ${isSameZone ? `
+                  <div class="flex-1 rounded-[14px] px-3 py-2.5 border ${zoneMeta.badge}">
+                    <p class="text-[13px] font-semibold text-slate-900">${ev.title}</p>
+                    <p class="text-[10.5px] font-medium mt-0.5 opacity-80">${zoneMeta.label} Event</p>
+                  </div>
+                ` : `
+                  <div class="flex-1 rounded-[14px] px-3 py-2.5 border border-slate-200 ghost-hatch flex items-center justify-between opacity-80">
+                    <div>
+                      <p class="text-[12.5px] font-semibold text-slate-500">Busy</p>
+                      <p class="text-[10px] text-slate-400">Protected · Other Zone</p>
+                    </div>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  </div>
+                `}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // ---------- NOTES TAB ----------
+    function renderNotesScreen() {
+      const zoneNotes = state.notes.filter(n => n.zone === state.zone);
+      return `
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${ZONES[state.zone].label} Vault</p>
+            <h1 class="text-[20px] font-extrabold text-slate-900 tracking-tight">Notes</h1>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="toggleVoiceRecord()" class="px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition ${state.isRecordingVoice ? 'bg-rose-50 text-rose-600 border-rose-200 animate-soft-pulse' : 'bg-white text-slate-700 border-slate-200'}">🎙️ ${state.isRecordingVoice ? 'Stop' : 'Voice'}</button>
+            <button onclick="openNewNoteModal()" class="px-2.5 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-semibold">+ Note</button>
+          </div>
+        </div>
+        <div class="flex gap-1.5 mb-3 overflow-x-auto no-scrollbar">
+          ${['Today', 'This Week', 'This Month', 'All'].map(df => `
+            <button onclick="state.notesDateFilter='${df}';renderMainContent()" class="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold ${state.notesDateFilter === df ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}">${df}</button>
+          `).join('')}
+        </div>
+        <div class="space-y-2.5">
+          ${zoneNotes.map(n => `
+            <article class="card-elevated rounded-[18px] p-3.5">
+              <div class="flex items-center justify-between mb-1">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${ZONES[state.zone].badge}">${n.tag}</span>
+                <div class="flex items-center gap-2">
+                  <span class="text-[10.5px] text-slate-400">${n.date}</span>
+                  <button onclick="deleteNote('${n.id}')" class="text-[11px] text-rose-500 hover:underline">Delete</button>
+                </div>
+              </div>
+              <h3 class="text-[14px] font-semibold text-slate-900 mt-1">${n.title}</h3>
+              <p class="text-[12.5px] text-slate-600 mt-1 whitespace-pre-line leading-relaxed">${n.body}</p>
+            </article>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // ---------- FINANCES TAB (PERSONAL ONLY) ----------
+    function renderFinancesScreen() {
+      const f = state.finances;
+      const totalSpent = f.wallets.reduce((sum, w) => sum + w.spent, 0);
+      const surplus = f.monthlyIncome - totalSpent;
+      const allocatedPct = f.wallets.reduce((s, w) => s + w.pct, 0);
+      const portfolioTotal = f.holdings.reduce((s, h) => s + h.value, 0);
+
+      // Build SVG Donut arcs
+      let offset = 0;
+      const donutArcs = f.wallets.map(w => {
+        const dash = (w.pct / Math.max(100, allocatedPct)) * 100;
+        const arc = `<circle cx="18" cy="18" r="14" fill="none" stroke="${w.color}" stroke-width="5" stroke-dasharray="${dash} ${100 - dash}" stroke-dashoffset="${-offset}" />`;
+        offset += dash;
+        return arc;
+      }).join('');
+
+      return `
+        <div class="mb-2.5">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-violet-600">Personal Cashflow · Dec 2026</p>
+          <h1 class="text-[20px] font-extrabold text-slate-900 tracking-tight">Finances</h1>
+        </div>
+
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-2 mb-2.5">
+          <button onclick="openLogTransactionModal()" class="shrink-0 px-3 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-semibold shadow-sm">+ Log Transaction</button>
+          <button onclick="showToast('Monthly Money Check-In complete ✓', 'emerald')" class="shrink-0 px-3 py-1.5 rounded-full bg-white border border-violet-200 text-violet-700 text-[11px] font-semibold">Check-In</button>
+          <button onclick="openAddInvestmentModal()" class="shrink-0 px-3 py-1.5 rounded-full bg-white border border-violet-200 text-violet-700 text-[11px] font-semibold">+ Investment</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 mb-3.5">
+          <div class="card-elevated rounded-[18px] p-3">
+            <p class="text-[10.5px] font-medium text-slate-500">Monthly Income</p>
+            <p class="font-mono-tab text-[15.5px] font-bold text-slate-900 mt-1">${formatINR(f.monthlyIncome)}</p>
+            <span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 text-[10px] font-semibold">3 sources</span>
+          </div>
+          <div class="card-elevated rounded-[18px] p-3">
+            <p class="text-[10.5px] font-medium text-slate-500">Spent &amp; Saved</p>
+            <p class="font-mono-tab text-[15.5px] font-bold text-slate-900 mt-1">${formatINR(totalSpent)}</p>
+            <div class="w-full h-1.5 bg-slate-100 rounded-full mt-2 overflow-hidden">
+              <div class="h-full bg-indigo-600 rounded-full" style="width:${Math.min(100, Math.round((totalSpent / f.monthlyIncome) * 100))}%"></div>
+            </div>
+          </div>
+          <div class="card-elevated rounded-[18px] p-3">
+            <p class="text-[10.5px] font-medium text-slate-500">Net Surplus</p>
+            <p class="font-mono-tab text-[15.5px] font-bold text-emerald-600 mt-1">${formatINR(surplus)}</p>
+            <span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">Healthy</span>
+          </div>
+          <div class="card-elevated rounded-[18px] p-3">
+            <p class="text-[10.5px] font-medium text-slate-500">Portfolio</p>
+            <p class="font-mono-tab text-[15.5px] font-bold text-slate-900 mt-1">${formatINR(portfolioTotal)}</p>
+            <span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">+16.4%</span>
+          </div>
+        </div>
+
+        <div class="flex gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80 mb-3 overflow-x-auto no-scrollbar">
+          ${[
+            { id: 'overview', label: 'Overview' },
+            { id: 'accounts', label: 'Accounts' },
+            { id: 'wallets', label: 'Wallets & Bills' },
+            { id: 'investments', label: 'Investments' }
+          ].map(st => `
+            <button onclick="state.financeSubTab='${st.id}';renderMainContent()" class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${state.financeSubTab === st.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">${st.label}</button>
+          `).join('')}
+        </div>
+
+        ${state.financeSubTab === 'overview' ? `
+          <div class="card-elevated rounded-[18px] p-3.5 mb-3">
+            <h3 class="text-[13.5px] font-bold text-slate-900 mb-2">1st-of-Month Income Split</h3>
+            <div class="space-y-1.5">
+              ${f.incomeSplits.map(inc => `
+                <button onclick="incToggle('${inc.id}')" class="w-full flex items-center justify-between py-1.5 border-b border-slate-100 last:border-0">
+                  <div class="flex items-center gap-2">
+                    <span class="w-4 h-4 rounded flex items-center justify-center text-[10px] ${inc.done ? 'bg-emerald-500 text-white' : 'border border-slate-300'}">${inc.done ? '✓' : ''}</span>
+                    <span class="text-[12.5px] font-medium text-slate-800">${inc.label}</span>
+                  </div>
+                  <span class="font-mono-tab text-[12.5px] font-semibold text-slate-900">${formatINR(inc.amount)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+          <div class="card-elevated rounded-[18px] p-3.5">
+            <h3 class="text-[13.5px] font-bold text-slate-900 mb-2">Transaction Ledger</h3>
+            <div class="space-y-2.5">
+              ${f.transactions.map(tx => `
+                <div class="flex items-center justify-between">
+                  <div>
+                    <p class="text-[12.5px] font-semibold text-slate-900">${tx.title}</p>
+                    <p class="text-[10.5px] text-slate-500">${tx.date} · ${tx.wallet}</p>
+                  </div>
+                  <span class="font-mono-tab text-[12.5px] font-bold ${tx.amount > 0 ? 'text-emerald-600' : 'text-slate-900'}">${formatINR(tx.amount)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : state.financeSubTab === 'accounts' ? `
+          <div class="space-y-2.5">
+            ${f.accounts.map(acc => `
+              <div class="card-elevated rounded-[18px] p-3.5 flex items-center justify-between">
+                <div>
+                  <p class="text-[13.5px] font-semibold text-slate-900">${acc.bank}</p>
+                  <p class="text-[11px] text-slate-500">${acc.type}</p>
+                  <button onclick="toggleUPI('${acc.id}')" class="mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${acc.upi === 'Active' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}">${acc.upi} (Tap)</button>
+                </div>
+                <p class="font-mono-tab text-[14px] font-bold text-slate-900">${formatINR(acc.balance)}</p>
+              </div>
+            `).join('')}
+          </div>
+        ` : state.financeSubTab === 'wallets' ? `
+          <div class="card-elevated rounded-[18px] p-3.5 mb-3">
+            <div class="flex items-center justify-between mb-3">
+              <div>
+                <h3 class="text-[13.5px] font-bold text-slate-900">Dynamic Wallet Split</h3>
+                <p class="text-[10.5px] font-semibold ${allocatedPct === 100 ? 'text-emerald-600' : 'text-amber-600'} tabular-nums">Allocated: ${allocatedPct}%</p>
+              </div>
+              <!-- Live SVG Donut Chart -->
+              <svg class="w-12 h-12 -rotate-90" viewBox="0 0 36 36">
+                <circle cx="18" cy="18" r="14" fill="none" stroke="#F1F5F9" stroke-width="5"/>
+                ${donutArcs}
+              </svg>
+            </div>
+            <div class="space-y-3">
+              ${f.wallets.map(w => {
+                const limit = Math.round((f.monthlyIncome * w.pct) / 100);
+                const diff = limit - w.spent;
+                return `
+                  <div>
+                    <div class="flex items-center justify-between text-[12px] mb-1">
+                      <span class="font-semibold text-slate-900 flex items-center gap-1.5">
+                        <span class="w-2.5 h-2.5 rounded-full" style="background:${w.color}"></span>${w.name}
+                      </span>
+                      <span class="font-mono-tab font-semibold text-slate-700">${w.pct}% · ${formatINR(limit)}</span>
+                    </div>
+                    <input type="range" min="5" max="60" value="${w.pct}" oninput="updateWalletPct('${w.id}', this.value)" class="wallet-slider w-full" />
+                    <div class="flex items-center justify-between mt-1 text-[10.5px]">
+                      <span class="text-slate-500 tabular-nums">Spent: ${formatINR(w.spent)}</span>
+                      <span class="font-semibold tabular-nums ${diff >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${diff >= 0 ? 'Left: ' + formatINR(diff) : 'Over by ' + formatINR(Math.abs(diff))}</span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+          <div class="card-elevated rounded-[18px] p-3.5">
+            <h3 class="text-[13.5px] font-bold text-slate-900 mb-2">Safety Savings Goal Jars</h3>
+            <div class="space-y-3">
+              ${f.goals.map(g => {
+                const pct = Math.min(100, Math.round((g.current / g.target) * 100));
+                return `
+                  <div>
+                    <div class="flex items-center justify-between text-[12px] mb-1">
+                      <span class="font-semibold text-slate-900">${g.name}</span>
+                      <span class="font-mono-tab text-[11px] font-semibold text-slate-600">${formatINR(g.current)} / ${formatINR(g.target)}</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <div class="h-full rounded-full" style="width:${pct}%;background:${g.color}"></div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        ` : `
+          <div class="space-y-2.5">
+            ${f.holdings.map(h => `
+              <div class="card-elevated rounded-[18px] p-3.5 flex items-center justify-between">
+                <div>
+                  <p class="text-[13.5px] font-semibold text-slate-900">${h.name}</p>
+                  <p class="text-[11px] text-slate-500">Units: ${h.units}</p>
+                </div>
+                <div class="text-right">
+                  <p class="font-mono-tab text-[13.5px] font-bold text-slate-900">${formatINR(h.value)}</p>
+                  <span class="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">${h.gainPct}</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      `;
+    }
+
+    // =========================================================================
+    // Working Interactive Handlers
+    // =========================================================================
+    function cycleQuickPriority() {
+      const list = ['Urgent', 'High', 'Medium', 'Low'];
+      state.quickAdd.priority = list[(list.indexOf(state.quickAdd.priority) + 1) % list.length];
+      renderMainContent();
+    }
+    function cycleQuickFocus() {
+      const list = ['Deep Focus', 'Steady Focus', 'Quick & Easy'];
+      state.quickAdd.focus = list[(list.indexOf(state.quickAdd.focus) + 1) % list.length];
+      renderMainContent();
+    }
+    function cycleQuickDuration() {
+      const list = [15, 30, 45, 60];
+      state.quickAdd.duration = list[(list.indexOf(state.quickAdd.duration) + 1) % list.length];
+      renderMainContent();
+    }
+
+    function handleQuickAdd(e) {
+      e.preventDefault();
+      const input = document.getElementById('quick-add-input');
+      const title = input.value.trim();
+      if (!title) return;
+      state.tasks.unshift({
+        id: 't_' + Date.now(),
+        zone: state.zone,
+        title,
+        project: ZONES[state.zone].projects[0],
+        priority: state.quickAdd.priority,
+        focus: state.quickAdd.focus,
+        duration: state.quickAdd.duration,
+        status: 'active',
+        due: 'Today',
+        notes: '', comments: [], attachments: [],
+        expense: state.zone === 'work' ? null : { amount: 0, wallet: 'Groceries & Dining', status: 'Planned' }
+      });
+      input.value = '';
+      showToast('Added to ' + ZONES[state.zone].label, 'emerald');
+      renderMainContent();
+    }
+
+    function toggleTaskComplete(id) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      t.status = t.status === 'completed' ? 'active' : 'completed';
+      if (t.status === 'completed') playChime('success');
+      showToast(t.status === 'completed' ? 'Completed!' : 'Moved to Active');
+      renderMainContent();
+    }
+    function snoozeTask() { playChime('add5'); showToast('Snoozed +10m', 'indigo'); }
+    function parkTask(id) {
+      const t = state.tasks.find(x => x.id === id);
+      if (t) t.status = 'parked';
+      showToast('Moved to Parked backlog');
+      renderMainContent();
+    }
+    function toggleVoiceRecord() {
+      state.isRecordingVoice = !state.isRecordingVoice;
+      if (!state.isRecordingVoice) {
+        state.notes.unshift({
+          id: 'nv_' + Date.now(),
+          zone: state.zone,
+          title: 'Voice Note Transcript',
+          date: 'Just now',
+          body: '“Follow up on Q4 milestones and keep the focus timer visible across tabs.”',
+          tag: 'Voice'
+        });
+        showToast('Voice note saved & transcribed', 'emerald');
+      } else showToast('Recording voice note...', 'rose');
+      renderMainContent();
+    }
+    function deleteNote(id) {
+      state.notes = state.notes.filter(n => n.id !== id);
+      showToast('Note deleted');
+      renderMainContent();
+    }
+    function incToggle(id) {
+      const item = state.finances.incomeSplits.find(x => x.id === id);
+      if (item) item.done = !item.done;
+      renderMainContent();
+    }
+    function toggleUPI(id) {
+      const a = state.finances.accounts.find(x => x.id === id);
+      if (a) a.upi = a.upi === 'Active' ? 'Locked (No UPI)' : 'Active';
+      showToast('UPI status updated');
+      renderMainContent();
+    }
+    function updateWalletPct(id, val) {
+      const w = state.finances.wallets.find(x => x.id === id);
+      if (w) w.pct = Number(val);
+      renderMainContent();
+    }
+    function updateBirthdayStatus(id, status) {
+      const b = state.birthdays.find(x => x.id === id);
+      if (!b) return;
+      b.status = status;
+      if (status === 'Purchased') {
+        const amt = b.actual > 0 ? b.actual : b.budget;
+        b.actual = amt;
+        state.finances.transactions.unshift({
+          id: 'tx_g_' + Date.now(),
+          title: `Gift: ${b.person}`,
+          amount: -amt,
+          date: 'Dec 20',
+          wallet: 'Travel & Fun'
+        });
+        playChime('celebrate');
+        launchConfetti();
+        showToast(`Synced ${formatINR(amt)} to Finance 🎉`, 'emerald');
+      }
+      renderMainContent();
+    }
+    function updateBirthdayActual(id, val) {
+      const b = state.birthdays.find(x => x.id === id);
+      if (b) b.actual = Number(val) || 0;
+    }
+
+    // =========================================================================
+    // Slide-Up Sheets & Modals
+    // =========================================================================
+    function openSheet(html, expanded = false) {
+      const overlay = document.getElementById('sheet-overlay');
+      const backdrop = document.getElementById('sheet-backdrop');
+      const panel = document.getElementById('sheet-panel');
+      panel.style.maxHeight = expanded ? '96%' : '88%';
+      document.getElementById('sheet-body').innerHTML = html;
+      overlay.classList.remove('hidden');
+      requestAnimationFrame(() => {
+        backdrop.classList.remove('opacity-0');
+        panel.classList.remove('translate-y-full');
+      });
+    }
+    function closeSheet() {
+      const overlay = document.getElementById('sheet-overlay');
+      const backdrop = document.getElementById('sheet-backdrop');
+      const panel = document.getElementById('sheet-panel');
+      backdrop.classList.add('opacity-0');
+      panel.classList.add('translate-y-full');
+      setTimeout(() => overlay.classList.add('hidden'), 260);
+    }
+
+    function openTaskDetail(id) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      const showExpense = t.zone !== 'work';
+      openSheet(`
+        <div class="flex items-center justify-between py-2 border-b border-slate-100 mb-3">
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${ZONES[t.zone].badge}">${ZONES[t.zone].label} Task</span>
+          <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center text-[15px]">×</button>
+        </div>
+        <div class="space-y-3">
+          <div>
+            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Title</label>
+            <input id="edit-title" type="text" value="${t.title}" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-[13.5px] font-semibold" />
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Zone</label>
+              <select id="edit-zone" class="w-full mt-1 px-2.5 py-2 rounded-xl border border-slate-200 text-[12.5px] bg-white">
+                ${['work', 'projects', 'personal'].map(zk => `<option value="${zk}" ${t.zone === zk ? 'selected' : ''}>${ZONES[zk].label}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Priority</label>
+              <select id="edit-priority" class="w-full mt-1 px-2.5 py-2 rounded-xl border border-slate-200 text-[12.5px] bg-white">
+                ${['Urgent', 'High', 'Medium', 'Low'].map(p => `<option ${t.priority === p ? 'selected' : ''}>${p}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Duration (mins)</label>
+              <input id="edit-duration" type="number" value="${t.duration}" class="w-full mt-1 px-2.5 py-2 rounded-xl border border-slate-200 text-[12.5px] tabular-nums" />
+            </div>
+            <div>
+              <label class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Status</label>
+              <select id="edit-status" class="w-full mt-1 px-2.5 py-2 rounded-xl border border-slate-200 text-[12.5px] bg-white">
+                <option value="active" ${t.status === 'active' ? 'selected' : ''}>Active</option>
+                <option value="parked" ${t.status === 'parked' ? 'selected' : ''}>Parked</option>
+                <option value="completed" ${t.status === 'completed' ? 'selected' : ''}>Completed</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Notes</label>
+            <textarea id="edit-notes" rows="2" class="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-[12.5px]">${t.notes || ''}</textarea>
+          </div>
+          ${showExpense ? `
+            <div class="bg-violet-50/70 rounded-[16px] border border-violet-200 p-3">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-[12px] font-bold text-violet-900">Linked Expense (₹)</span>
+                ${t.expense?.status === 'Paid' ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">Synced to Finance</span>' : ''}
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <input id="edit-exp-amt" type="number" value="${t.expense ? t.expense.amount : 0}" class="px-2.5 py-1.5 rounded-lg border border-violet-200 bg-white text-[12px] tabular-nums" />
+                <select id="edit-exp-status" class="px-2.5 py-1.5 rounded-lg border border-violet-200 bg-white text-[12px]">
+                  <option ${t.expense?.status === 'Planned' ? 'selected' : ''}>Planned</option>
+                  <option ${t.expense?.status === 'Paid' ? 'selected' : ''}>Paid</option>
+                </select>
+              </div>
+            </div>
+          ` : ''}
+          <div>
+            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Comments (${t.comments.length})</label>
+            <div class="space-y-1.5 mt-1">
+              ${t.comments.map(c => `<div class="bg-slate-50 rounded-xl px-2.5 py-1.5 text-[11.5px] border border-slate-100"><span class="text-slate-400 font-semibold">${c.ts}:</span> ${c.text}</div>`).join('')}
+            </div>
+            <div class="flex gap-1.5 mt-2">
+              <input id="new-comment-input" type="text" placeholder="Add personal note..." class="flex-1 px-2.5 py-1.5 rounded-xl border border-slate-200 text-[12px]" />
+              <button onclick="addTaskComment('${t.id}')" class="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-[11px] font-semibold">Post</button>
+            </div>
+          </div>
+          <button onclick="saveTaskDetail('${t.id}')" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-[13px] font-semibold hover:bg-slate-800">Save Changes</button>
+        </div>
+      `);
+    }
+
+    function addTaskComment(id) {
+      const inp = document.getElementById('new-comment-input');
+      const txt = inp?.value.trim();
+      if (!txt) return;
+      const t = state.tasks.find(x => x.id === id);
+      if (t) t.comments.push({ ts: 'Now', text: txt });
+      openTaskDetail(id);
+    }
+
+    function saveTaskDetail(id) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      const prevZone = t.zone;
+      t.title = document.getElementById('edit-title').value.trim() || t.title;
+      t.zone = document.getElementById('edit-zone').value;
+      t.priority = document.getElementById('edit-priority').value;
+      t.duration = Number(document.getElementById('edit-duration').value) || 30;
+      t.status = document.getElementById('edit-status').value;
+      t.notes = document.getElementById('edit-notes').value;
+      if (prevZone !== 'work' && t.zone !== 'work') {
+        const expAmt = document.getElementById('edit-exp-amt');
+        const expSt = document.getElementById('edit-exp-status');
+        if (expAmt && expSt) {
+          t.expense = { amount: Number(expAmt.value) || 0, wallet: t.expense?.wallet || 'Groceries & Dining', status: expSt.value };
+        }
+      }
+      closeSheet();
+      showToast(prevZone !== t.zone ? `Moved to ${ZONES[t.zone].label}` : 'Task saved', 'emerald');
+      renderMainContent();
+    }
+
+    function openProjectManager() {
+      openSheet(`
+        <div class="flex items-center justify-between py-2 border-b border-slate-100 mb-3">
+          <h2 class="text-[15px] font-bold text-slate-900">Manage Projects</h2>
+          <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">×</button>
+        </div>
+        <div class="space-y-2.5">
+          ${ZONES.projects.projects.map(p => `
+            <div class="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <span class="text-[13px] font-semibold text-slate-900">${p}</span>
+              <button onclick="showToast('Transferred tasks from ${p} to Inbox')" class="text-[11px] font-semibold text-rose-600 hover:underline">Transfer/Delete</button>
+            </div>
+          `).join('')}
+        </div>
+      `);
+    }
+
+    function openNewNoteModal() {
+      openSheet(`
+        <div class="flex items-center justify-between py-2 border-b border-slate-100 mb-3">
+          <h2 class="text-[15px] font-bold text-slate-900">New ${ZONES[state.zone].label} Note</h2>
+          <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">×</button>
+        </div>
+        <div class="space-y-3">
+          <input id="note-title" type="text" placeholder="Note title..." class="w-full px-3 py-2 rounded-xl border border-slate-200 text-[13.5px] font-semibold" />
+          <textarea id="note-body" rows="4" placeholder="Write your note..." class="w-full px-3 py-2 rounded-xl border border-slate-200 text-[12.5px]"></textarea>
+          <button onclick="saveNewNote()" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-[13px] font-semibold">Save Note</button>
+        </div>
+      `);
+    }
+    function saveNewNote() {
+      const title = document.getElementById('note-title').value.trim();
+      const body = document.getElementById('note-body').value.trim();
+      if (!title) return;
+      state.notes.unshift({ id: 'n_' + Date.now(), zone: state.zone, title, date: 'Just now', body: body || '—', tag: 'Note' });
+      closeSheet();
+      showToast('Note saved', 'emerald');
+      renderMainContent();
+    }
+
+    function openLogTransactionModal() {
+      openSheet(`
+        <div class="flex items-center justify-between py-2 border-b border-slate-100 mb-3">
+          <h2 class="text-[15px] font-bold text-slate-900">Log Transaction</h2>
+          <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">×</button>
+        </div>
+        <div class="space-y-3">
+          <input id="tx-title" type="text" placeholder="Merchant or description" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-[13px]" />
+          <input id="tx-amount" type="number" placeholder="Amount (₹)" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-[13px] tabular-nums" />
+          <select id="tx-wallet" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-[13px] bg-white">
+            ${state.finances.wallets.map(w => `<option>${w.name}</option>`).join('')}
+          </select>
+          <button onclick="saveTransaction()" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-[13px] font-semibold">Log Expense</button>
+        </div>
+      `);
+    }
+    function saveTransaction() {
+      const title = document.getElementById('tx-title').value.trim();
+      const amt = Number(document.getElementById('tx-amount').value);
+      const wallet = document.getElementById('tx-wallet').value;
+      if (!title || !amt) return;
+      state.finances.transactions.unshift({ id: 'tx_' + Date.now(), title, amount: -Math.abs(amt), date: 'Dec 20', wallet });
+      const w = state.finances.wallets.find(x => x.name === wallet);
+      if (w) w.spent += Math.abs(amt);
+      closeSheet();
+      showToast('Logged ' + formatINR(amt), 'emerald');
+      renderMainContent();
+    }
+
+    function openAddInvestmentModal() {
+      openSheet(`
+        <div class="flex items-center justify-between py-2 border-b border-slate-100 mb-3">
+          <h2 class="text-[15px] font-bold text-slate-900">Add Investment</h2>
+          <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">×</button>
+        </div>
+        <div class="space-y-3">
+          <input id="inv-name" type="text" placeholder="Fund or asset name" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-[13px]" />
+          <input id="inv-val" type="number" placeholder="Current Value (₹)" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-[13px] tabular-nums" />
+          <button onclick="saveInvestment()" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-[13px] font-semibold">Add to Portfolio</button>
+        </div>
+      `);
+    }
+    function saveInvestment() {
+      const name = document.getElementById('inv-name').value.trim();
+      const val = Number(document.getElementById('inv-val').value);
+      if (!name || !val) return;
+      state.finances.holdings.push({ id: 'hl_' + Date.now(), name, units: 'New', value: val, gainPct: '+0.0%' });
+      closeSheet();
+      showToast('Investment added', 'emerald');
+      renderMainContent();
+    }
+
+    function openAddBirthdayModal() {
+      openSheet(`
+        <div class="flex items-center justify-between py-2 border-b border-slate-100 mb-3">
+          <h2 class="text-[15px] font-bold text-slate-900">Add Birthday / Event</h2>
+          <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">×</button>
+        </div>
+        <div class="space-y-3">
+          <input id="bd-person" type="text" placeholder="Person / Event name" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-[13px]" />
+          <div class="grid grid-cols-2 gap-2">
+            <input id="bd-date" type="text" placeholder="e.g. Jan 24" class="px-3 py-2 rounded-xl border border-slate-200 text-[13px]" />
+            <input id="bd-budget" type="number" placeholder="Budget (₹)" class="px-3 py-2 rounded-xl border border-slate-200 text-[13px] tabular-nums" />
+          </div>
+          <input id="bd-idea" type="text" placeholder="Gift idea" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-[13px]" />
+          <button onclick="saveBirthday()" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-[13px] font-semibold">Save Event</button>
+        </div>
+      `);
+    }
+    function saveBirthday() {
+      const person = document.getElementById('bd-person').value.trim();
+      const date = document.getElementById('bd-date').value.trim() || 'Upcoming';
+      const budget = Number(document.getElementById('bd-budget').value) || 2000;
+      const idea = document.getElementById('bd-idea').value.trim() || 'Surprise gift';
+      if (!person) return;
+      state.birthdays.unshift({ id: 'b_' + Date.now(), person, date, idea, budget, actual: 0, status: 'Idea' });
+      closeSheet();
+      showToast('Event added', 'emerald');
+      renderMainContent();
+    }
+
+    function openSpaceDrawer(spaceId) {
+      const sp = state.spaces.find(s => s.id === spaceId);
+      if (!sp) return;
+      openSheet(`
+        <div class="flex items-center justify-between py-2 border-b border-slate-100 mb-3">
+          <h2 class="text-[16px] font-bold text-slate-900">${sp.icon} ${sp.name}</h2>
+          <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">×</button>
+        </div>
+        <div class="space-y-2 mb-3">
+          ${sp.items.map(it => `
+            <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <button onclick="toggleSpaceItem('${sp.id}','${it.id}')" class="flex items-center gap-2 text-left text-[12.5px] ${it.done ? 'line-through text-slate-400' : 'text-slate-800 font-medium'}">
+                <span class="w-4 h-4 rounded flex items-center justify-center text-[10px] ${it.done ? 'bg-emerald-500 text-white' : 'border border-slate-300 bg-white'}">${it.done ? '✓' : ''}</span>
+                ${it.text}
+              </button>
+              <button onclick="deleteSpaceItem('${sp.id}','${it.id}')" class="text-[11px] text-rose-500">×</button>
+            </div>
+          `).join('')}
+        </div>
+        <div class="flex gap-2">
+          <input id="space-new-item" type="text" placeholder="Add checklist item..." class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-[12.5px]" />
+          <button onclick="addSpaceItem('${sp.id}')" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-[12px] font-semibold">Add</button>
+        </div>
+      `);
+    }
+    function toggleSpaceItem(spId, itId) {
+      const sp = state.spaces.find(s => s.id === spId);
+      const it = sp?.items.find(x => x.id === itId);
+      if (it) it.done = !it.done;
+      openSpaceDrawer(spId);
+    }
+    function addSpaceItem(spId) {
+      const val = document.getElementById('space-new-item').value.trim();
+      const sp = state.spaces.find(s => s.id === spId);
+      if (!val || !sp) return;
+      sp.items.push({ id: 'si_' + Date.now(), text: val, done: false });
+      openSpaceDrawer(spId);
+      renderMainContent();
+    }
+    function deleteSpaceItem(spId, itId) {
+      const sp = state.spaces.find(s => s.id === spId);
+      if (sp) sp.items = sp.items.filter(x => x.id !== itId);
+      openSpaceDrawer(spId);
+      renderMainContent();
+    }
+
+    // ---------- ASK AI CO-PILOT ----------
+    function openAskAISheet() {
+      openSheet(`
+        <div class="flex items-center justify-between py-2 border-b border-slate-100">
+          <div class="flex items-center gap-2">
+            <span class="text-[18px]">🪄</span>
+            <div>
+              <h2 class="text-[14.5px] font-bold text-slate-900 leading-tight">VeeOS Co-Pilot</h2>
+              <button onclick="cycleAIScope()" class="text-[10.5px] font-semibold text-indigo-600 hover:underline">Scope: ${state.aiScope} ▾</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-1">
+            <button onclick="state.aiExpanded=!state.aiExpanded;openAskAISheet()" class="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-500 hover:bg-slate-100">${state.aiExpanded ? 'Shrink' : 'Expand'}</button>
+            <button onclick="state.aiMessages=state.aiMessages.slice(0,1);openAskAISheet()" class="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-500 hover:bg-slate-100">Clear</button>
+            <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center text-[16px]">×</button>
+          </div>
+        </div>
+        <div class="bg-ai-stream rounded-2xl p-3 my-3 space-y-3 ${state.aiExpanded ? 'max-h-[520px]' : 'max-h-[340px]'} overflow-y-auto no-scrollbar border border-indigo-100/70">
+          ${state.aiMessages.map(m => m.role === 'user' ? `
+            <div class="flex justify-end"><div class="bg-slate-900 text-white px-3 py-2 rounded-2xl rounded-br-sm text-[12.5px] max-w-[85%]">${m.text}</div></div>
+          ` : `
+            <div class="bg-white rounded-2xl border border-indigo-100 p-3 shadow-sm">
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-[12.5px] font-bold text-slate-900">${m.headline}</span>
+                <span class="text-[10px] text-slate-400">${m.ts}</span>
+              </div>
+              <p class="text-[12.5px] text-slate-600 leading-relaxed">${m.reply}</p>
+              ${m.highlight ? `
+                <div class="mt-2 px-2.5 py-2 rounded-xl bg-indigo-50/80 border border-indigo-100 flex items-center justify-between">
+                  <span class="text-[11px] font-medium text-indigo-700">${m.highlight.label}</span>
+                  <span class="font-mono-tab text-[11.5px] font-bold text-indigo-900">${m.highlight.value}</span>
+                </div>
+              ` : ''}
+              ${m.actionCard ? `
+                <div class="mt-2.5 p-2.5 rounded-xl border border-slate-200 bg-slate-50/80">
+                  <p class="text-[12px] font-semibold text-slate-900">${m.actionCard.title}</p>
+                  <p class="text-[10.5px] text-slate-500 mt-0.5">${m.actionCard.subtitle}</p>
+                  <div class="flex items-center gap-1.5 mt-2">
+                    ${m.actionCard.status === 'pending' ? `
+                      <button onclick="applyAIAction('${m.actionCard.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold">✓ Apply Change</button>
+                      <button onclick="dismissAIAction('${m.actionCard.id}')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 text-[11px] font-semibold">Dismiss</button>
+                    ` : `
+                      <span class="text-[11px] font-semibold ${m.actionCard.status === 'applied' ? 'text-emerald-600' : 'text-slate-400'}">${m.actionCard.status === 'applied' ? '✓ Applied' : 'Dismissed'}</span>
+                      <button onclick="undoAIAction('${m.actionCard.id}')" class="ml-auto text-[11px] font-semibold text-indigo-600 hover:underline">↩ Undo</button>
+                    `}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          `).join('')}
+        </div>
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar mb-2">
+          ${['/task', '/schedule', '/expense', '/rebalance', '/briefing'].map(cmd => `
+            <button onclick="sendAICommand('${cmd}')" class="shrink-0 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-semibold">${cmd}</button>
+          `).join('')}
+        </div>
+        <form onsubmit="handleAISend(event)" class="flex items-center gap-2">
+          <input id="ai-input" type="text" placeholder="Ask Co-Pilot or /command..." class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-[12.5px] focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
+          <button type="submit" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-[12px] font-semibold hover:bg-indigo-700">Send</button>
+        </form>
+      `, state.aiExpanded);
+    }
+
+    function cycleAIScope() {
+      const scopes = ['All Zones', 'Work', 'Projects', 'Personal'];
+      state.aiScope = scopes[(scopes.indexOf(state.aiScope) + 1) % scopes.length];
+      openAskAISheet();
+    }
+    function applyAIAction(id) {
+      state.aiMessages.forEach(m => { if (m.actionCard?.id === id) m.actionCard.status = 'applied'; });
+      state.events.push({ id: 'ev_ai_' + Date.now(), zone: state.zone, title: 'AI Block: Deep Focus', start: '17:30', end: '18:15' });
+      playChime('success');
+      showToast('Applied to Calendar', 'emerald');
+      openAskAISheet();
+    }
+    function dismissAIAction(id) {
+      state.aiMessages.forEach(m => { if (m.actionCard?.id === id) m.actionCard.status = 'dismissed'; });
+      openAskAISheet();
+    }
+    function undoAIAction(id) {
+      state.aiMessages.forEach(m => { if (m.actionCard?.id === id) m.actionCard.status = 'pending'; });
+      showToast('Action undone');
+      openAskAISheet();
+    }
+    function sendAICommand(cmd) {
+      state.aiMessages.push({ role: 'user', text: cmd });
+      state.aiMessages.push({
+        role: 'assistant',
+        ts: 'Just now',
+        headline: `Executed ${cmd}`,
+        reply: `Prepared a draft action in ${state.aiScope} respecting strict zone isolation.`,
+        highlight: { label: 'Zone Firewall', value: 'Active ✓' }
+      });
+      openAskAISheet();
+    }
+    function handleAISend(e) {
+      e.preventDefault();
+      const text = document.getElementById('ai-input').value.trim();
+      if (!text) return;
+      state.aiMessages.push({ role: 'user', text });
+      state.aiMessages.push({
+        role: 'assistant',
+        ts: 'Just now',
+        headline: 'Co-Pilot Recommendation',
+        reply: `Organized "${text}" into your ${ZONES[state.zone].label} workspace.`,
+        highlight: { label: 'Suggested Slot', value: '17:30 · 25m' }
+      });
+      openAskAISheet();
+    }
+
+    // ---------- SEARCH, NOTIFICATIONS, SETTINGS, AUTH ----------
+    function openSearchOverlay() {
+      openSheet(`
+        <div class="flex items-center justify-between py-2 mb-2">
+          <h2 class="text-[15px] font-bold text-slate-900">Search (${ZONES[state.zone].label})</h2>
+          <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">×</button>
+        </div>
+        <input id="live-search-input" oninput="runLiveSearch(this.value)" type="text" placeholder="Search tasks & notes..." class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[13px] mb-3 focus:outline-none focus:ring-2 focus:ring-indigo-500/30" />
+        <div id="live-search-results" class="space-y-2 text-[12.5px] text-slate-500">Type to search inside ${ZONES[state.zone].label}.</div>
+      `);
+    }
+    function runLiveSearch(q) {
+      const box = document.getElementById('live-search-results');
+      const query = q.trim().toLowerCase();
+      if (!query) { box.innerHTML = `Type to search inside ${ZONES[state.zone].label}.`; return; }
+      const matchedTasks = state.tasks.filter(t => t.zone === state.zone && t.title.toLowerCase().includes(query));
+      const matchedNotes = state.notes.filter(n => n.zone === state.zone && n.title.toLowerCase().includes(query));
+      if (!matchedTasks.length && !matchedNotes.length) { box.innerHTML = 'No matches in this zone.'; return; }
+      box.innerHTML = [
+        ...matchedTasks.map(t => `<button onclick="closeSheet();openTaskDetail('${t.id}')" class="w-full text-left p-2.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold text-slate-900">Task: ${t.title}</button>`),
+        ...matchedNotes.map(n => `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 font-medium text-slate-700">Note: ${n.title}</div>`)
+      ].join('');
+    }
+
+    function openNotifications() {
+      document.getElementById('notif-dot').classList.add('hidden');
+      openSheet(`
+        <div class="flex items-center justify-between py-2 border-b border-slate-100 mb-3">
+          <h2 class="text-[15px] font-bold text-slate-900">Notifications</h2>
+          <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">×</button>
+        </div>
+        <div class="space-y-2.5">
+          ${state.unreadNotifs.map(n => `
+            <div class="p-3 rounded-xl border ${n.tone === 'emerald' ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-indigo-50 border-indigo-200 text-indigo-900'}">
+              <p class="text-[12.5px] font-semibold">${n.title}</p>
+              <p class="text-[11px] opacity-80 mt-0.5">${n.sub}</p>
+            </div>
+          `).join('')}
+        </div>
+      `);
+    }
+
+    function openSettings() {
+      openSheet(`
+        <div class="flex items-center justify-between py-2 border-b border-slate-100 mb-3">
+          <h2 class="text-[16px] font-bold text-slate-900">Settings &amp; System</h2>
+          <button onclick="closeSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">×</button>
+        </div>
+        <div class="space-y-3">
+          <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200">
+            <p class="text-[12px] font-bold text-slate-900">Single-User Profile</p>
+            <p class="text-[11px] text-slate-500 mt-0.5">hello@veeos.app · Boundary: 08:30 – 20:30</p>
+          </div>
+          <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200">
+            <div class="flex items-center justify-between text-[12px] mb-1.5">
+              <span class="font-bold text-slate-900">Storage &amp; Data Quota</span>
+              <span class="font-mono-tab font-semibold text-indigo-600">2.4 MB / 10 MB</span>
+            </div>
+            <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden"><div class="h-full bg-indigo-600 rounded-full" style="width:24%"></div></div>
+          </div>
+          <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200">
+            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-400">One-Time AI API Key</label>
+            <input type="password" value="sk-veeos-••••••••••••" class="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[12px]" />
+          </div>
+          <button onclick="closeSheet();openAuthScreen('signin')" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-[13px] font-semibold">Sign Out (Preview Auth)</button>
+        </div>
+      `);
+    }
+
+    function openAuthScreen(mode = 'signin') {
+      state.authMode = mode;
+      const body = document.getElementById('auth-card-body');
+      const title = mode === 'signin' ? 'Welcome to VeeOS' : mode === 'signup' ? 'Create Account' : 'Reset Password';
+      const btnText = mode === 'signin' ? 'Sign In' : mode === 'signup' ? 'Create Account' : 'Send Reset Link';
+      body.innerHTML = `
+        <div class="flex flex-col items-center text-center mb-5">
+          <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center font-extrabold text-[22px] shadow-md mb-3">V</div>
+          <h1 class="text-[20px] font-bold text-slate-900">${title}</h1>
+          <p class="text-[12.5px] text-slate-500 mt-1">Your calm, private Life &amp; Work OS</p>
+        </div>
+        <div class="space-y-3">
+          <input type="email" value="hello@veeos.app" placeholder="Email" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[13px] bg-slate-50/70" />
+          ${mode !== 'forgot' ? `<input type="password" value="••••••••••••" placeholder="Password" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[13px] bg-slate-50/70" />` : ''}
+          <button onclick="submitAuth()" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-[13.5px] font-semibold">${btnText}</button>
+        </div>
+        <div class="flex items-center justify-between mt-4 text-[12px] font-medium text-indigo-600">
+          <button onclick="openAuthScreen('${mode === 'signup' ? 'signin' : 'signup'}')">${mode === 'signup' ? 'Sign In' : 'Create account'}</button>
+          <button onclick="openAuthScreen('${mode === 'forgot' ? 'signin' : 'forgot'}')">${mode === 'forgot' ? 'Back' : 'Forgot password?'}</button>
+        </div>
+      `;
+      document.getElementById('auth-overlay').classList.remove('hidden');
+    }
+    function submitAuth() {
+      closeAuthPreview();
+      showToast(state.authMode === 'forgot' ? 'Reset link sent' : 'Signed in to VeeOS', 'emerald');
+    }
+    function closeAuthPreview() {
+      document.getElementById('auth-overlay').classList.add('hidden');
+    }
+    function openQuickCapture() {
+      closeSheet();
+      switchTab('home');
+      setTimeout(() => document.getElementById('quick-add-input')?.focus(), 120);
+    }
+
+    window.addEventListener('DOMContentLoaded', renderAll);
+  </script>
+</body>
+</html>

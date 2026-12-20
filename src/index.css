@@ -13,6 +13,10 @@
     --cadence-accent-soft: #EEF2FF;
   }
 
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
   html {
     font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-size: 15px;

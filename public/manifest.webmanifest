@@ -1,9 +1,16 @@
 {
   "name": "VeeOS — Life & Work OS",
   "short_name": "VeeOS",
+  "description": "Personal Life & Work OS across Work, Projects, Personal, Finances & Calendar.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F8FAFC",
-  "theme_color": "#4F46E5",
-  "description": "Personal, startup, finance, married life, and travel operating system."
+  "background_color": "#F7F8FB",
+  "theme_color": "#0F172A",
+  "icons": [
+    {
+      "src": "/ai-chat-icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
 }
