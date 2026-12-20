@@ -145,6 +145,7 @@ export interface Task {
     endTime: string;
   };
   googleEventId?: string;
+  googleTaskId?: string;
   googleCalendarId?: string;
   googleEtag?: string;
   lastSyncedAt?: string;
@@ -391,6 +392,7 @@ export interface CalendarReminder {
   status?: 'Scheduled' | 'Done' | 'Cancelled';
   syncedToGoogle: boolean;
   googleEventId?: string;
+  googleTaskId?: string;
   googleCalendarId?: string;
   googleEtag?: string;
   lastSyncedAt?: string;
