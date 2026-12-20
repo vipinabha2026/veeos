@@ -6,6 +6,7 @@ interface WeeklyReviewHeaderProps {
   weekRangeLabel: string;
   activeZone: Zone;
   step: number;
+  isCompleted?: boolean;
   savedCount: number;
   syncBadge: { label: string; tone: 'emerald' | 'indigo' | 'slate' | 'amber' };
   onOpenPastReviews: () => void;
@@ -15,6 +16,7 @@ export function WeeklyReviewHeader({
   weekRangeLabel,
   activeZone,
   step,
+  isCompleted = false,
   savedCount,
   syncBadge,
   onOpenPastReviews,
@@ -64,20 +66,22 @@ export function WeeklyReviewHeader({
           </span>
         </button>
 
-        <span
-          className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-semibold tabular-nums"
-          style={{
-            backgroundColor: accent.softBg,
-            borderColor: accent.softBorder,
-            color: accent.softText,
-          }}
-        >
+        {!isCompleted && (
           <span
-            className="h-1.5 w-1.5 rounded-full"
-            style={{ backgroundColor: accent.primary }}
-          />
-          Step {step} of 4
-        </span>
+            className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-semibold tabular-nums"
+            style={{
+              backgroundColor: accent.softBg,
+              borderColor: accent.softBorder,
+              color: accent.softText,
+            }}
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: accent.primary }}
+            />
+            Step {step} of 4
+          </span>
+        )}
       </div>
     </div>
   );

@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   RiCalendarEventLine,
   RiCheckLine,
+  RiCoinsLine,
   RiDeleteBinLine,
   RiInboxArchiveLine,
   RiRefreshLine,
@@ -75,7 +76,7 @@ export function ReviewStepProgress({
           tone: 'indigo' as const,
         },
         {
-          label: 'Stale Tasks to Triage',
+          label: 'Overdue Tasks to Clear',
           value: String(metrics.staleTasks.length),
           sub: 'Open ≥ 7 days untouched',
           tone: metrics.staleTasks.length > 0 ? ('amber' as const) : ('emerald' as const),
@@ -86,7 +87,7 @@ export function ReviewStepProgress({
     <div className="space-y-5">
       <div>
         <h2 className="text-[17px] font-bold tracking-[-0.02em] text-[#18181B]">
-          {isPersonal ? 'Review Life & Home' : 'Review Progress & Triage Stale Tasks'}
+          {isPersonal ? 'Review Life & Home' : 'Review Progress & Clear Overdue Tasks'}
         </h2>
         <p className="mt-0.5 text-[12.5px] text-[#6B7280]">
           {isPersonal
@@ -175,11 +176,17 @@ export function ReviewStepProgress({
                     <span className="rounded-md bg-[#F3F4F6] px-2 py-0.5 font-medium text-[#475569]">
                       {pulse.open_count} open
                     </span>
-                    {pulse.metric_text && (
-                      <span className="max-w-[180px] truncate rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 font-semibold text-[#18181B]">
-                        {pulse.metric_text}
-                      </span>
-                    )}
+                    {pulse.metric_text &&
+                      (/\brev$/i.test(pulse.metric_text) ? (
+                        <span className="inline-flex max-w-[190px] items-center gap-1 truncate rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2 py-0.5 font-semibold text-[#15803D]">
+                          <RiCoinsLine className="h-3.5 w-3.5 shrink-0 text-[#16A34A]" />
+                          <span>+ {pulse.metric_text}</span>
+                        </span>
+                      ) : (
+                        <span className="max-w-[180px] truncate rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 font-semibold text-[#18181B]">
+                          {pulse.metric_text}
+                        </span>
+                      ))}
                   </div>
                 </div>
               );
@@ -221,11 +228,11 @@ export function ReviewStepProgress({
         </div>
       )}
 
-      {/* Triage Stale Tasks */}
+      {/* Clear Overdue Tasks */}
       <div>
         <div className="mb-2 flex items-center justify-between gap-2">
           <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#64748B]">
-            {isPersonal ? 'Upcoming & Stale Personal Items' : 'Triage Stale Tasks (≥ 7 days)'}
+            {isPersonal ? 'Upcoming & Overdue Personal Items' : 'Clear Overdue Tasks (≥ 7 days)'}
           </span>
           {metrics.staleTasks.length > 0 && (
             <span className="rounded-full bg-[#FFFBEB] px-2 py-0.5 text-[10.5px] font-semibold text-[#92400E] tabular-nums">
@@ -239,7 +246,7 @@ export function ReviewStepProgress({
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#16A34A] text-white">
               <RiCheckLine className="h-3.5 w-3.5" />
             </span>
-            <span>No stale open tasks older than 7 days in {activeZone}.</span>
+            <span>No overdue open tasks older than 7 days in {activeZone}.</span>
           </div>
         ) : (
           <ul className="space-y-2">

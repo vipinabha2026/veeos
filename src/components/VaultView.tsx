@@ -1,4 +1,18 @@
 import React, { useMemo, useRef, useState } from 'react';
+import {
+  RiArrowRightUpLine,
+  RiCheckLine,
+  RiDeleteBinLine,
+  RiEyeLine,
+  RiEyeOffLine,
+  RiFileCopyLine,
+  RiKey2Line,
+  RiLayoutGridLine,
+  RiListCheck2,
+  RiLockLine,
+  RiSearchLine,
+  RiShieldCheckLine,
+} from 'react-icons/ri';
 import { useCadence } from '../context/CadenceContext';
 import type {
   VaultCredential,
@@ -11,8 +25,24 @@ import {
   hashVaultPin,
 } from '../utils/cryptoVault';
 import { BrandLogo } from './BrandLogo';
-import { ShieldIcon, TrashIcon } from './Icons';
+import { ShieldIcon } from './Icons';
 import { Modal } from './Modal';
+
+const CRED_CATEGORY_STYLES: Record<string, string> = {
+  'Business & SaaS': 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
+  'Domains & Hosting': 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
+  Banking: 'border-[#C7D2FE] bg-[#EEF2FF] text-[#4338CA]',
+  'Shopping & Personal': 'border-[#DDD6FE] bg-[#F5F3FF] text-[#6D28D9]',
+};
+
+function getCredCategoryStyle(category: string): string {
+  return (
+    CRED_CATEGORY_STYLES[category] ??
+    'border-[#E5E7EB] bg-[#F8FAFC] text-[#475569]'
+  );
+}
+
+const VAULT_LAYOUT_STORAGE_KEY = 'veeos_vault_layout_v1';
 
 function formatBytes(bytes?: number): string {
   if (!bytes) return '';
@@ -49,8 +79,26 @@ export function VaultView() {
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
   const [docCategoryFilter, setDocCategoryFilter] = useState<string>('All');
+  const [credCategoryFilter, setCredCategoryFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [viewLayout, setViewLayout] = useState<'grid' | 'list'>('grid');
+  const [viewLayout, setViewLayout] = useState<'grid' | 'list'>(() => {
+    try {
+      const saved = localStorage.getItem(VAULT_LAYOUT_STORAGE_KEY);
+      if (saved === 'grid' || saved === 'list') return saved;
+    } catch {
+      // ignore
+    }
+    return 'list';
+  });
+
+  const handleSetViewLayout = (next: 'grid' | 'list') => {
+    setViewLayout(next);
+    try {
+      localStorage.setItem(VAULT_LAYOUT_STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
 
   // Modals
   const [changePinModal, setChangePinModal] = useState(false);
@@ -362,16 +410,46 @@ export function VaultView() {
     }
   };
 
+  const credCategoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of decryptedCreds) {
+      counts.set(c.category, (counts.get(c.category) ?? 0) + 1);
+    }
+    return counts;
+  }, [decryptedCreds]);
+
+  const credCategories = useMemo(() => {
+    const set = new Set<string>(state.vaultCredentialCategories);
+    for (const c of decryptedCreds) set.add(c.category);
+    return Array.from(set).filter((cat) => (credCategoryCounts.get(cat) ?? 0) > 0);
+  }, [state.vaultCredentialCategories, decryptedCreds, credCategoryCounts]);
+
   const filteredCredentials = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return decryptedCreds;
-    return decryptedCreds.filter(
-      (c) =>
+    return decryptedCreds.filter((c) => {
+      if (credCategoryFilter !== 'All' && c.category !== credCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         c.service.toLowerCase().includes(q) ||
         c.username.toLowerCase().includes(q) ||
-        c.category.toLowerCase().includes(q)
-    );
-  }, [decryptedCreds, searchQuery]);
+        c.category.toLowerCase().includes(q) ||
+        (c.notes ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [decryptedCreds, credCategoryFilter, searchQuery]);
+
+  const docCategoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const d of state.vaultDocs) {
+      if (isPartner && (d.category === 'Startup Legal' || d.category === 'Bank Statements')) {
+        continue;
+      }
+      counts.set(d.category, (counts.get(d.category) ?? 0) + 1);
+    }
+    return counts;
+  }, [state.vaultDocs, isPartner]);
 
   const filteredDocs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -543,14 +621,16 @@ export function VaultView() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-semibold tracking-[-0.02em] text-[#111827]">
+            <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[#18181B]">
               Vault &amp; Document Storage
             </h1>
-            <span className="rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#065F46]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-0.5 text-[11px] font-semibold text-[#15803D]">
+              <RiShieldCheckLine className="h-3.5 w-3.5 text-[#16A34A]" />
               PIN Encrypted · Saved Locally
             </span>
           </div>
@@ -561,15 +641,17 @@ export function VaultView() {
 
         <div className="flex flex-wrap items-center gap-2">
           {copiedMsg && (
-            <span className="rounded-full bg-[#ECFDF5] px-3 py-1 text-[11.5px] font-medium text-[#065F46]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#BBF7D0] bg-[#F0FDF4] px-3 py-1 text-[11.5px] font-semibold text-[#15803D]">
+              <RiCheckLine className="h-3.5 w-3.5" />
               {copiedMsg}
             </span>
           )}
           <button
             type="button"
             onClick={() => setChangePinModal(true)}
-            className="rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12px] font-medium text-[#111827] hover:bg-[#FAFAFA]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#18181B] transition-colors hover:bg-[#F9FAFB]"
           >
+            <RiKey2Line className="h-3.5 w-3.5 text-[#64748B]" />
             Change PIN
           </button>
           <button
@@ -579,15 +661,16 @@ export function VaultView() {
               setDecryptedCreds([]);
               setSessionPin('');
             }}
-            className="rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12px] font-medium text-[#111827] hover:bg-[#FAFAFA]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#18181B] transition-colors hover:bg-[#F9FAFB]"
           >
+            <RiLockLine className="h-3.5 w-3.5 text-[#64748B]" />
             Lock Vault
           </button>
           {activeTab === 'credentials' ? (
             <button
               type="button"
               onClick={() => setAddCredModal(true)}
-              className="rounded-lg bg-[#111827] px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:bg-[#1F2937]"
+              className="rounded-lg bg-[#18181B] px-3.5 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#27272A]"
             >
               + Add Credential
             </button>
@@ -595,7 +678,7 @@ export function VaultView() {
             <button
               type="button"
               onClick={() => setAddDocModal(true)}
-              className="rounded-lg bg-[#111827] px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:bg-[#1F2937]"
+              className="rounded-lg bg-[#18181B] px-3.5 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#27272A]"
             >
               + Upload Document
             </button>
@@ -603,152 +686,157 @@ export function VaultView() {
         </div>
       </div>
 
-      {/* Tabs & Search */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-lg border border-[#E5E7EB] bg-white p-1">
+      {/* Underline Sub-Tabs + Search + List/Grid Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E7EB] pb-2.5">
+        <div className="flex items-center gap-6">
           <button
             type="button"
             onClick={() => setActiveTab('credentials')}
-            className={`rounded-md px-4 py-1.5 text-[12.5px] font-medium transition-colors ${
+            className={`relative -mb-[11px] inline-flex items-center gap-2 pb-3 text-[13px] font-semibold transition-colors ${
               activeTab === 'credentials'
-                ? 'bg-[#111827] text-white'
-                : 'text-[#6B7280] hover:text-[#111827]'
+                ? 'text-[#18181B]'
+                : 'text-[#64748B] hover:text-[#18181B]'
             }`}
           >
-            Credentials ({decryptedCreds.length})
+            <span>Credentials</span>
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[10.5px] font-semibold tabular-nums ${
+                activeTab === 'credentials'
+                  ? 'bg-[#4F46E5] text-white'
+                  : 'bg-[#F1F5F9] text-[#475569]'
+              }`}
+            >
+              {decryptedCreds.length}
+            </span>
+            {activeTab === 'credentials' && (
+              <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#4F46E5]" />
+            )}
           </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('documents')}
-            className={`rounded-md px-4 py-1.5 text-[12.5px] font-medium transition-colors ${
+            className={`relative -mb-[11px] inline-flex items-center gap-2 pb-3 text-[13px] font-semibold transition-colors ${
               activeTab === 'documents'
-                ? 'bg-[#111827] text-white'
-                : 'text-[#6B7280] hover:text-[#111827]'
+                ? 'text-[#18181B]'
+                : 'text-[#64748B] hover:text-[#18181B]'
             }`}
           >
-            Documents &amp; Statements ({state.vaultDocs.length})
+            <span>Documents &amp; Statements</span>
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[10.5px] font-semibold tabular-nums ${
+                activeTab === 'documents'
+                  ? 'bg-[#4F46E5] text-white'
+                  : 'bg-[#F1F5F9] text-[#475569]'
+              }`}
+            >
+              {state.vaultDocs.length}
+            </span>
+            {activeTab === 'documents' && (
+              <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#4F46E5]" />
+            )}
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-[#E5E7EB] bg-white p-0.5 text-[11px] font-medium">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="relative flex-1 sm:w-64 sm:flex-none">
+            <RiSearchLine className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search credentials, docs, or tags..."
+              className="w-full rounded-lg border border-[#E5E7EB] bg-white py-1.5 pl-8 pr-3 text-[12px] text-[#18181B] placeholder:text-[#9CA3AF] focus:border-[#4F46E5] focus:outline-none"
+            />
+          </div>
+
+          <div
+            role="group"
+            aria-label="Vault layout"
+            className="inline-flex rounded-lg border border-[#E5E7EB] bg-white p-0.5"
+          >
             <button
               type="button"
-              onClick={() => setViewLayout('grid')}
-              className={`rounded-md px-2.5 py-1 transition-colors ${
-                viewLayout === 'grid'
-                  ? 'bg-[#111827] text-white'
-                  : 'text-[#6B7280] hover:text-[#111827]'
+              onClick={() => handleSetViewLayout('list')}
+              aria-label="List view"
+              title="List view"
+              aria-pressed={viewLayout === 'list'}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                viewLayout === 'list'
+                  ? 'bg-[#18181B] text-white'
+                  : 'text-[#64748B] hover:text-[#18181B]'
               }`}
             >
-              Compact Grid
+              <RiListCheck2 className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
-              onClick={() => setViewLayout('list')}
-              className={`rounded-md px-2.5 py-1 transition-colors ${
-                viewLayout === 'list'
-                  ? 'bg-[#111827] text-white'
-                  : 'text-[#6B7280] hover:text-[#111827]'
+              onClick={() => handleSetViewLayout('grid')}
+              aria-label="Grid view"
+              title="Grid view"
+              aria-pressed={viewLayout === 'grid'}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                viewLayout === 'grid'
+                  ? 'bg-[#18181B] text-white'
+                  : 'text-[#64748B] hover:text-[#18181B]'
               }`}
             >
-              List Rows
+              <RiLayoutGridLine className="h-3.5 w-3.5" />
             </button>
           </div>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search credentials, docs, or tags..."
-            className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12px] sm:w-56 focus:border-[#059669] focus:outline-none"
-          />
         </div>
       </div>
 
       {/* TAB 1: CREDENTIALS */}
-      {activeTab === 'credentials' && viewLayout === 'list' && (
-        <div className="divide-y divide-[#F3F4F6] overflow-hidden rounded-xl border border-[#E5E7EB] bg-white">
-          {filteredCredentials.map((cred) => {
-            const isRevealed = Boolean(revealedIds[cred.id]);
-            return (
-              <div
-                key={cred.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 hover:bg-[#FAFAFA]"
-              >
-                <div className="flex min-w-[200px] flex-1 items-center gap-2.5">
-                  <BrandLogo
-                    name={cred.service}
-                    url={cred.url}
-                    category={cred.category}
-                    kind="platform"
-                    size="sm"
-                  />
-                  <div className="min-w-0">
-                    <div className="truncate text-[13px] font-semibold text-[#111827]">
-                      {cred.service}
-                    </div>
-                    <div className="truncate text-[11px] text-[#6B7280]">
-                      {cred.category} · {cred.username}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded border border-[#E5E7EB] bg-[#FAFAFA] px-2 py-0.5 font-mono text-[11.5px] text-[#111827]">
-                    {isRevealed ? cred.password : '••••••••'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(cred.username, 'Username')}
-                    className="rounded border border-[#E5E7EB] bg-white px-2 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#FAFAFA]"
-                  >
-                    Copy ID
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRevealedIds((prev) => ({
-                        ...prev,
-                        [cred.id]: !prev[cred.id],
-                      }))
-                    }
-                    className="rounded border border-[#E5E7EB] bg-white px-2 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#FAFAFA]"
-                  >
-                    {isRevealed ? 'Hide' : 'Reveal'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(cred.password, 'Password')}
-                    className="rounded bg-[#111827] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#1F2937]"
-                  >
-                    Copy Pass
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteCredential(cred.id)}
-                    aria-label={`Delete ${cred.service}`}
-                    className="rounded p-1 text-[#9CA3AF] hover:bg-[#FFF1F2] hover:text-red-600"
-                  >
-                    <TrashIcon className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {activeTab === 'credentials' && (
+        <div className="space-y-4">
+          {/* Colored Category Filter Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCredCategoryFilter('All')}
+              className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors tabular-nums ${
+                credCategoryFilter === 'All'
+                  ? 'bg-[#18181B] text-white'
+                  : 'border border-[#E5E7EB] bg-white text-[#475569] hover:bg-[#F9FAFB]'
+              }`}
+            >
+              All ({decryptedCreds.length})
+            </button>
+            {credCategories.map((cat) => {
+              const count = credCategoryCounts.get(cat) ?? 0;
+              const active = credCategoryFilter === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCredCategoryFilter(active ? 'All' : cat)}
+                  className={`rounded-full border px-3 py-1 text-[11.5px] font-semibold transition-all tabular-nums ${
+                    active
+                      ? 'border-[#18181B] bg-[#18181B] text-white'
+                      : `${getCredCategoryStyle(cat)} hover:opacity-85`
+                  }`}
+                >
+                  {cat} ({count})
+                </button>
+              );
+            })}
+          </div>
 
-      {activeTab === 'credentials' && viewLayout === 'grid' && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredCredentials.map((cred) => {
-            const isRevealed = Boolean(revealedIds[cred.id]);
-            return (
-              <div
-                key={cred.id}
-                className="flex flex-col justify-between rounded-xl border border-[#E5E7EB] bg-white p-3.5 transition-colors hover:border-[#D1D5DB]"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
+          {filteredCredentials.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-white px-4 py-10 text-center text-[13px] text-[#6B7280]">
+              No matching credentials found.
+            </div>
+          ) : viewLayout === 'list' ? (
+            <div className="divide-y divide-[#F1F5F9] overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+              {filteredCredentials.map((cred) => {
+                const isRevealed = Boolean(revealedIds[cred.id]);
+                return (
+                  <div
+                    key={cred.id}
+                    className="flex flex-col gap-3 px-4 py-3 transition-colors hover:bg-[#F9FAFB] lg:flex-row lg:items-center lg:justify-between"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
                       <BrandLogo
                         name={cred.service}
                         url={cred.url}
@@ -756,141 +844,306 @@ export function VaultView() {
                         kind="platform"
                         size="sm"
                       />
-                      <div className="min-w-0">
-                        <h2 className="truncate text-[13px] font-semibold tracking-[-0.01em] text-[#111827]">
-                          {cred.service}
-                        </h2>
-                        <span className="text-[10.5px] font-medium text-[#6B7280]">
-                          {cred.category}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-[13.5px] font-semibold text-[#18181B]">
+                            {cred.service}
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.2 text-[10px] font-semibold ${getCredCategoryStyle(cred.category)}`}
+                          >
+                            {cred.category}
+                          </span>
+                        </div>
+                        {cred.notes && (
+                          <div className="mt-0.5 truncate text-[11.5px] text-[#6B7280]">
+                            {cred.notes}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* ID Chip */}
+                      <div className="flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-1 text-[11.5px]">
+                        <span className="text-[10.5px] font-medium text-[#9CA3AF]">ID</span>
+                        <span className="max-w-[185px] truncate font-mono font-medium text-[#18181B]">
+                          {cred.username}
                         </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteCredential(cred.id)}
-                      aria-label={`Delete ${cred.service}`}
-                      className="rounded p-1 text-[#9CA3AF] hover:bg-[#FFF1F2] hover:text-red-600"
-                    >
-                      <TrashIcon className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="mt-2.5 space-y-1.5 text-[11.5px]">
-                    <div className="flex items-center justify-between gap-1.5 rounded-lg border border-[#F3F4F6] bg-[#FAFAFA] px-2.5 py-1.5">
-                      <div className="min-w-0 flex-1 truncate font-medium text-[#111827]">
-                        <span className="mr-1 text-[10px] text-[#9CA3AF]">ID:</span>
-                        {cred.username}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopy(cred.username, 'Username')}
-                        className="shrink-0 rounded border border-[#E5E7EB] bg-white px-2 py-0.5 text-[10.5px] font-medium text-[#111827] hover:bg-[#F3F4F6]"
-                      >
-                        Copy
-                      </button>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-1.5 rounded-lg border border-[#F3F4F6] bg-[#FAFAFA] px-2.5 py-1.5">
-                      <div className="min-w-0 flex-1 truncate font-mono text-[11.5px] font-medium text-[#111827]">
-                        {isRevealed ? cred.password : '••••••••••'}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
+                          aria-label={`Copy ID for ${cred.service}`}
+                          title="Copy ID"
+                          onClick={() => void handleCopy(cred.username, 'ID')}
+                          className="rounded p-0.5 text-[#64748B] hover:bg-white hover:text-[#18181B]"
+                        >
+                          <RiFileCopyLine className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Password Chip */}
+                      <div className="flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-1 text-[11.5px]">
+                        <span className="text-[10.5px] font-medium text-[#9CA3AF]">Pass</span>
+                        <span className="min-w-[84px] font-mono font-medium text-[#18181B]">
+                          {isRevealed ? cred.password : '••••••••••'}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={isRevealed ? 'Hide password' : 'Reveal password'}
+                          title={isRevealed ? 'Hide password' : 'Reveal password'}
                           onClick={() =>
                             setRevealedIds((prev) => ({
                               ...prev,
                               [cred.id]: !prev[cred.id],
                             }))
                           }
-                          className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-[#111827] hover:bg-[#F3F4F6]"
+                          className="rounded p-0.5 text-[#64748B] hover:bg-white hover:text-[#18181B]"
                         >
-                          {isRevealed ? 'Hide' : 'Reveal'}
+                          {isRevealed ? (
+                            <RiEyeOffLine className="h-3.5 w-3.5" />
+                          ) : (
+                            <RiEyeLine className="h-3.5 w-3.5" />
+                          )}
                         </button>
                         <button
                           type="button"
+                          aria-label={`Copy password for ${cred.service}`}
+                          title="Copy password"
                           onClick={() => void handleCopy(cred.password, 'Password')}
-                          className="rounded bg-[#111827] px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-[#1F2937]"
+                          className="rounded p-0.5 text-[#64748B] hover:bg-white hover:text-[#18181B]"
                         >
-                          Copy
+                          <RiFileCopyLine className="h-3.5 w-3.5" />
                         </button>
                       </div>
+
+                      {cred.url && (
+                        <a
+                          href={cred.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`Open ${cred.service}`}
+                          title="Open link"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#64748B] hover:bg-[#F3F4F6] hover:text-[#18181B]"
+                        >
+                          <RiArrowRightUpLine className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteCredential(cred.id)}
+                        aria-label={`Delete ${cred.service}`}
+                        title="Delete"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#9CA3AF] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                      >
+                        <RiDeleteBinLine className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
-                </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredCredentials.map((cred) => {
+                const isRevealed = Boolean(revealedIds[cred.id]);
+                return (
+                  <div
+                    key={cred.id}
+                    className="flex flex-col justify-between rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.03)] transition-colors hover:border-[#CBD5E1]"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <BrandLogo
+                            name={cred.service}
+                            url={cred.url}
+                            category={cred.category}
+                            kind="platform"
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <h2 className="truncate text-[13.5px] font-bold tracking-[-0.01em] text-[#18181B]">
+                              {cred.service}
+                            </h2>
+                            <span
+                              className={`mt-0.5 inline-block rounded-full border px-2 py-0.2 text-[10px] font-semibold ${getCredCategoryStyle(cred.category)}`}
+                            >
+                              {cred.category}
+                            </span>
+                          </div>
+                        </div>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#F3F4F6] pt-2 text-[10.5px] text-[#9CA3AF] tabular-nums">
-                  <span className="truncate">{cred.notes || `Updated ${cred.updatedAt}`}</span>
-                  {cred.url && (
-                    <a
-                      href={cred.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="shrink-0 font-medium text-[#4F46E5] hover:underline"
-                    >
-                      Open ↗
-                    </a>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCredential(cred.id)}
+                            aria-label={`Delete ${cred.service}`}
+                            title="Delete"
+                            className="rounded-md p-1 text-[#9CA3AF] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                          >
+                            <RiDeleteBinLine className="h-3.5 w-3.5" />
+                          </button>
+                          {cred.url && (
+                            <a
+                              href={cred.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`Open ${cred.service}`}
+                              title="Open link"
+                              className="rounded-md p-1 text-[#64748B] hover:bg-[#F3F4F6] hover:text-[#18181B]"
+                            >
+                              <RiArrowRightUpLine className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 space-y-2 text-[12px]">
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1.5">
+                          <div className="min-w-0 flex-1 truncate font-mono font-medium text-[#18181B]">
+                            <span className="mr-1.5 font-sans text-[11px] font-medium text-[#9CA3AF]">
+                              ID
+                            </span>
+                            {cred.username}
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Copy ID for ${cred.service}`}
+                            title="Copy ID"
+                            onClick={() => void handleCopy(cred.username, 'ID')}
+                            className="shrink-0 rounded p-1 text-[#64748B] hover:bg-white hover:text-[#18181B]"
+                          >
+                            <RiFileCopyLine className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1.5">
+                          <div className="min-w-0 flex-1 truncate font-mono font-medium text-[#18181B]">
+                            <span className="mr-1.5 font-sans text-[11px] font-medium text-[#9CA3AF]">
+                              Password
+                            </span>
+                            {isRevealed ? cred.password : '••••••••••••'}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              aria-label={isRevealed ? 'Hide password' : 'Reveal password'}
+                              title={isRevealed ? 'Hide password' : 'Reveal password'}
+                              onClick={() =>
+                                setRevealedIds((prev) => ({
+                                  ...prev,
+                                  [cred.id]: !prev[cred.id],
+                                }))
+                              }
+                              className="rounded p-1 text-[#64748B] hover:bg-white hover:text-[#18181B]"
+                            >
+                              {isRevealed ? (
+                                <RiEyeOffLine className="h-3.5 w-3.5" />
+                              ) : (
+                                <RiEyeLine className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Copy password for ${cred.service}`}
+                              title="Copy password"
+                              onClick={() => void handleCopy(cred.password, 'Password')}
+                              className="rounded p-1 text-[#64748B] hover:bg-white hover:text-[#18181B]"
+                            >
+                              <RiFileCopyLine className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 truncate text-[11px] text-[#6B7280] tabular-nums">
+                      {cred.notes || `Updated ${cred.updatedAt}`}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
       {/* TAB 2: DOCUMENTS & STATEMENTS */}
       {activeTab === 'documents' && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              {['All', ...state.vaultDocumentCategories].map((cat) => (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDocCategoryFilter('All')}
+              className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors tabular-nums ${
+                docCategoryFilter === 'All'
+                  ? 'bg-[#18181B] text-white'
+                  : 'border border-[#E5E7EB] bg-white text-[#475569] hover:bg-[#F9FAFB]'
+              }`}
+            >
+              All ({state.vaultDocs.length})
+            </button>
+            {state.vaultDocumentCategories.map((cat) => {
+              const count = docCategoryCounts.get(cat) ?? 0;
+              const active = docCategoryFilter === cat;
+              return (
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setDocCategoryFilter(cat)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                    docCategoryFilter === cat
-                      ? 'bg-[#111827] text-white'
-                      : 'border border-[#E5E7EB] bg-white text-[#6B7280] hover:text-[#111827]'
+                  onClick={() => setDocCategoryFilter(active ? 'All' : cat)}
+                  className={`rounded-full border px-3 py-1 text-[11.5px] font-semibold transition-colors tabular-nums ${
+                    active
+                      ? 'border-[#18181B] bg-[#18181B] text-white'
+                      : 'border-[#E5E7EB] bg-white text-[#475569] hover:bg-[#F9FAFB]'
                   }`}
                 >
                   {cat}
+                  {count > 0 ? ` (${count})` : ''}
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
 
-          {viewLayout === 'list' ? (
-            <div className="divide-y divide-[#F3F4F6] overflow-hidden rounded-xl border border-[#E5E7EB] bg-white">
+          {filteredDocs.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-white px-4 py-10 text-center text-[13px] text-[#6B7280]">
+              No matching documents found.
+            </div>
+          ) : viewLayout === 'list' ? (
+            <div className="divide-y divide-[#F1F5F9] overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
               {filteredDocs.map((doc) => (
                 <div
                   key={doc.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 hover:bg-[#FAFAFA]"
+                  className="flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-[#F9FAFB] sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="flex min-w-[220px] flex-1 items-center gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
                     <BrandLogo
                       name={doc.title}
                       category={doc.category}
                       kind={doc.category === 'Bank Statements' ? 'bank' : 'auto'}
                       size="sm"
                     />
-                    <div className="min-w-0">
-                      <div className="truncate text-[13px] font-semibold text-[#111827]">
-                        {doc.title}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-[13.5px] font-semibold text-[#18181B]">
+                          {doc.title}
+                        </span>
+                        <span className="rounded-full border border-[#E5E7EB] bg-[#F8FAFC] px-2 py-0.2 text-[10px] font-semibold text-[#475569]">
+                          {doc.category}
+                        </span>
                       </div>
-                      <div className="truncate text-[11px] text-[#6B7280] tabular-nums">
-                        {doc.category} · Holder: {doc.holder} · Ref: {doc.refNumber} · Renewal:{' '}
-                        {doc.expiryOrRenewal}
+                      <div className="mt-0.5 truncate text-[11.5px] text-[#6B7280] tabular-nums">
+                        Holder: {doc.holder} · Ref: {doc.refNumber} · Renewal: {doc.expiryOrRenewal}
                       </div>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {doc.driveFileId && (
-                      <span className="hidden rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-semibold text-[#1D4ED8] sm:inline">
+                      <span className="rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-semibold text-[#1D4ED8]">
                         Drive
                       </span>
                     )}
-                    <span className="hidden rounded-md bg-[#FAFAFA] px-2 py-0.5 text-[10.5px] font-medium text-[#059669] sm:inline">
+                    <span className="hidden rounded-md border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D] sm:inline">
                       {doc.fileName
                         ? `${doc.fileName}${doc.fileSizeBytes ? ` (${formatBytes(doc.fileSizeBytes)})` : ''}`
                         : 'Details only'}
@@ -898,28 +1151,30 @@ export function VaultView() {
                     <button
                       type="button"
                       onClick={() => void openDocPreview(doc)}
-                      className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#FAFAFA]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#18181B] hover:bg-[#F3F4F6]"
                     >
+                      <RiEyeLine className="h-3.5 w-3.5 text-[#64748B]" />
                       Preview
                     </button>
                     <button
                       type="button"
                       onClick={() => deleteVaultDoc(doc.id)}
                       aria-label={`Delete ${doc.title}`}
-                      className="rounded p-1 text-[#9CA3AF] hover:bg-[#FFF1F2] hover:text-red-600"
+                      title="Delete"
+                      className="rounded-lg p-1.5 text-[#9CA3AF] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
                     >
-                      <TrashIcon className="h-3.5 w-3.5" />
+                      <RiDeleteBinLine className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 items-start gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               {filteredDocs.map((doc) => (
                 <div
                   key={doc.id}
-                  className="flex flex-col justify-between rounded-xl border border-[#E5E7EB] bg-white p-3.5"
+                  className="flex flex-col justify-between rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.03)] transition-colors hover:border-[#CBD5E1]"
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
@@ -931,10 +1186,10 @@ export function VaultView() {
                           size="sm"
                         />
                         <div className="min-w-0">
-                          <h2 className="truncate text-[13px] font-semibold tracking-[-0.01em] text-[#111827]">
+                          <h2 className="truncate text-[13.5px] font-bold tracking-[-0.01em] text-[#18181B]">
                             {doc.title}
                           </h2>
-                          <span className="text-[10.5px] font-medium text-[#6B7280]">
+                          <span className="mt-0.5 inline-block rounded-full border border-[#E5E7EB] bg-[#F8FAFC] px-2 py-0.2 text-[10px] font-semibold text-[#475569]">
                             {doc.category}
                           </span>
                         </div>
@@ -943,29 +1198,29 @@ export function VaultView() {
                         type="button"
                         onClick={() => deleteVaultDoc(doc.id)}
                         aria-label={`Delete ${doc.title}`}
-                        className="rounded p-1 text-[#9CA3AF] hover:bg-[#FFF1F2] hover:text-red-600"
+                        className="rounded-md p-1 text-[#9CA3AF] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
                       >
-                        <TrashIcon className="h-3.5 w-3.5" />
+                        <RiDeleteBinLine className="h-3.5 w-3.5" />
                       </button>
                     </div>
 
-                    <div className="mt-2.5 grid grid-cols-2 gap-1.5 rounded-lg bg-[#FAFAFA] p-2 text-[11px] tabular-nums">
+                    <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-lg border border-[#F1F5F9] bg-[#F9FAFB] p-2.5 text-[11px] tabular-nums">
                       <div className="truncate">
                         <span className="text-[#6B7280]">Holder: </span>
-                        <span className="font-medium text-[#111827]">{doc.holder}</span>
+                        <span className="font-semibold text-[#18181B]">{doc.holder}</span>
                       </div>
                       <div className="truncate">
                         <span className="text-[#6B7280]">Ref: </span>
-                        <span className="font-medium text-[#111827]">{doc.refNumber}</span>
+                        <span className="font-semibold text-[#18181B]">{doc.refNumber}</span>
                       </div>
                       <div className="truncate">
                         <span className="text-[#6B7280]">Renewal: </span>
-                        <span className="font-medium text-[#111827]">
+                        <span className="font-semibold text-[#18181B]">
                           {doc.expiryOrRenewal}
                         </span>
                       </div>
                       <div className="truncate">
-                        <span className="font-medium text-[#059669]">
+                        <span className="font-semibold text-[#15803D]">
                           {doc.fileName
                             ? `${doc.fileName}${doc.fileSizeBytes ? ` (${formatBytes(doc.fileSizeBytes)})` : ''}`
                             : 'Details only'}
@@ -974,11 +1229,11 @@ export function VaultView() {
                     </div>
                   </div>
 
-                  <div className="mt-2.5 flex items-center justify-between border-t border-[#F3F4F6] pt-2">
+                  <div className="mt-3 flex items-center justify-between border-t border-[#F1F5F9] pt-2.5">
                     <span className="flex items-center gap-1.5 text-[10.5px] text-[#9CA3AF] tabular-nums">
                       <span>{doc.uploadedAt ?? 'Recently'}</span>
                       {doc.driveFileId && (
-                        <span className="rounded-full bg-[#EFF6FF] px-1.5 py-0.2 text-[9.5px] font-semibold text-[#1D4ED8]">
+                        <span className="rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 py-0.2 text-[9.5px] font-semibold text-[#1D4ED8]">
                           Drive
                         </span>
                       )}
@@ -986,8 +1241,9 @@ export function VaultView() {
                     <button
                       type="button"
                       onClick={() => void openDocPreview(doc)}
-                      className="rounded border border-[#E5E7EB] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#111827] hover:bg-[#FAFAFA]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181B] hover:bg-[#F3F4F6]"
                     >
+                      <RiEyeLine className="h-3 w-3 text-[#64748B]" />
                       Preview
                     </button>
                   </div>

@@ -55,8 +55,8 @@ export function WeekAtAGlanceSidebar({
       tone: 'amber' as const,
       text:
         staleTasksCount === 0
-          ? `Stale tasks triaged (${staleTriagedCount} resolved)`
-          : `${staleTasksCount} stale ${staleTasksCount === 1 ? 'task' : 'tasks'} to triage`,
+          ? `Overdue tasks cleared (${staleTriagedCount} resolved)`
+          : `${staleTasksCount} overdue ${staleTasksCount === 1 ? 'task' : 'tasks'} to clear`,
     },
     {
       done: filledOutcomes.length >= 3,

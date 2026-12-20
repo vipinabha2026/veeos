@@ -520,17 +520,20 @@ function WeeklyReviewWorkspace({
         weekRangeLabel={weekBounds.label}
         activeZone={effectiveZone}
         step={draft.step}
+        isCompleted={isCompleted}
         savedCount={completedCount}
         syncBadge={syncBadge}
         onOpenPastReviews={onOpenPastReviews}
       />
 
-      <ReviewStepper
-        step={draft.step}
-        visitedSteps={draft.visitedSteps}
-        activeZone={effectiveZone}
-        onSelectStep={goToStep}
-      />
+      {!isCompleted && (
+        <ReviewStepper
+          step={draft.step}
+          visitedSteps={draft.visitedSteps}
+          activeZone={effectiveZone}
+          onSelectStep={goToStep}
+        />
+      )}
 
       {archiveError && !draftCloudError && (
         <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-2 text-[12px] text-[#92400E]">
@@ -550,7 +553,7 @@ function WeeklyReviewWorkspace({
                 exit={{ opacity: 0, x: -8 }}
                 transition={{ duration: 0.15, ease: 'easeOut' }}
               >
-                {draft.step === 1 && (
+                {!isCompleted && draft.step === 1 && (
                   <ReviewStepClearInbox
                     activeZone={effectiveZone}
                     items={inboxItems}
@@ -561,7 +564,7 @@ function WeeklyReviewWorkspace({
                   />
                 )}
 
-                {draft.step === 2 && (
+                {!isCompleted && draft.step === 2 && (
                   <ReviewStepProgress
                     activeZone={effectiveZone}
                     metrics={metrics}
@@ -572,7 +575,7 @@ function WeeklyReviewWorkspace({
                   />
                 )}
 
-                {draft.step === 3 && (
+                {!isCompleted && draft.step === 3 && (
                   <ReviewStepPlanNextWeek
                     activeZone={effectiveZone}
                     outcomes={draft.topOutcomes}
@@ -584,7 +587,7 @@ function WeeklyReviewWorkspace({
                   />
                 )}
 
-                {draft.step === 4 && (
+                {(isCompleted || draft.step === 4) && (
                   <ReviewStepReflectLock
                     biggestWin={draft.biggestWin}
                     whatSlowedDown={draft.whatSlowedDown}
@@ -593,10 +596,12 @@ function WeeklyReviewWorkspace({
                     saving={completing}
                     isCompleted={isCompleted}
                     completedAt={existingThisWeek?.completed_at ?? null}
+                    currentReview={existingThisWeek}
+                    pastReviews={archiveRecords}
                     onChangeField={(field, val) =>
                       updateDraft((prev) => ({ ...prev, [field]: val }))
                     }
-                    onComplete={() => void handleCompleteReview()}
+                    onComplete={() => handleCompleteReview()}
                     onOpenPastReviews={onOpenPastReviews}
                   />
                 )}
@@ -604,49 +609,46 @@ function WeeklyReviewWorkspace({
             </AnimatePresence>
           </div>
 
-          {/* Step Navigation Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#F1F5F9] bg-[#FCFCFD] px-5 py-3.5 sm:px-6">
-            <button
-              type="button"
-              disabled={draft.step === 1}
-              onClick={() => goToStep(draft.step - 1)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-[#475569] transition-colors hover:bg-[#F3F4F6] hover:text-[#18181B] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <RiArrowLeftLine className="h-3.5 w-3.5" />
-              Back
-            </button>
-
-            <span className="hidden text-[11px] text-[#94A3B8] sm:inline">
-              Tip: Press <kbd className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">Ctrl</kbd> + <kbd className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">Enter</kbd>{' '}
-              {draft.step < 4 ? 'to advance' : 'to complete & lock'}
-            </span>
-
-            {draft.step < 4 ? (
+          {/* Step Navigation Footer (hidden once submitted) */}
+          {!isCompleted && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#F1F5F9] bg-[#FCFCFD] px-5 py-3.5 sm:px-6">
               <button
                 type="button"
-                onClick={() => goToStep(draft.step + 1)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-4 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#27272A]"
+                disabled={draft.step === 1}
+                onClick={() => goToStep(draft.step - 1)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-[#475569] transition-colors hover:bg-[#F3F4F6] hover:text-[#18181B] disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Next Step
-                <RiArrowRightLine className="h-3.5 w-3.5" />
+                <RiArrowLeftLine className="h-3.5 w-3.5" />
+                Back
               </button>
-            ) : (
-              <button
-                type="button"
-                disabled={archiveLoading}
-                onClick={onOpenPastReviews}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-[#18181B] hover:bg-[#F3F4F6]"
-              >
-                <RiHistoryLine className="h-3.5 w-3.5" />
-                Past Reviews
-              </button>
-            )}
-          </div>
+
+              {draft.step < 4 ? (
+                <button
+                  type="button"
+                  onClick={() => goToStep(draft.step + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-4 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#27272A]"
+                >
+                  Next Step
+                  <RiArrowRightLine className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={archiveLoading}
+                  onClick={onOpenPastReviews}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-[#18181B] hover:bg-[#F3F4F6]"
+                >
+                  <RiHistoryLine className="h-3.5 w-3.5" />
+                  Past Reviews
+                </button>
+              )}
+            </div>
+          )}
         </section>
 
         <WeekAtAGlanceSidebar
           activeZone={effectiveZone}
-          step={draft.step}
+          step={isCompleted ? 4 : draft.step}
           unsortedNotesCount={inboxItems.length}
           notesSortedCount={draft.notesSortedCount}
           staleTasksCount={metrics.staleTasks.length}
