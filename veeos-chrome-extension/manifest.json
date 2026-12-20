@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "VeeOS Quick Capture",
+  "version": "1.0.0",
+  "description": "Capture highlighted text or any webpage directly into VeeOS Work, Projects, or Personal tasks.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Capture to VeeOS"
+  }
+}

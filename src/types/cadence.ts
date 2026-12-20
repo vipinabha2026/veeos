@@ -86,10 +86,39 @@ export interface Project {
   slot: string;
   nextMilestone: string;
   isStartup?: boolean;
+  color?: string;
+  tag?: string;
   stage?: 'Idea' | 'MVP' | 'Revenue' | 'Scaling' | 'Parked';
   monthlyRevenue?: number;
   monthlyBurn?: number;
   metrics?: CustomMetric[];
+}
+
+export interface TaskAttachment {
+  id: string;
+  type: 'article' | 'url' | 'note' | 'file';
+  title: string;
+  url?: string;
+  content?: string;
+  fileName?: string;
+  fileSize?: number;
+  createdAt: string;
+}
+
+export interface TaskComment {
+  id: string;
+  author: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface TaskLinkedExpense {
+  amount: number;
+  walletId?: string;
+  walletName?: string;
+  status: 'Planned' | 'Paid';
+  transactionId?: string;
+  category?: string;
 }
 
 export interface Task {
@@ -130,6 +159,10 @@ export interface Task {
   completedAt?: string;
   deletedAt?: string;
   starredForWeek?: boolean;
+  notes?: string;
+  attachments?: TaskAttachment[];
+  comments?: TaskComment[];
+  linkedExpense?: TaskLinkedExpense;
   createdAt: string;
 }
 
@@ -779,8 +812,57 @@ export interface CadenceState {
   customBrands: CustomBrandLogo[];
   importLogs: ImportLogEntry[];
   pendingCalendarSyncQueue?: PendingCalendarSyncOp[];
+  wallets?: DynamicWallet[];
+  birthdaysEvents?: BirthdayEvent[];
+  notifications?: AppNotification[];
+  timeLogs?: TimeLog[];
   lastResetAt?: string;
   lastMonthlyRitualAt?: string;
+}
+
+export interface DynamicWallet {
+  id: string;
+  name: string;
+  percentage: number;
+  color: string;
+}
+
+export interface BirthdayEvent {
+  id: string;
+  name: string;
+  date: string; // YYYY-MM-DD
+  recurring: boolean;
+  relation?: string;
+  giftIdea?: string;
+  budgetAmount: number;
+  actualAmount?: number;
+  status: 'Idea' | 'Planned' | 'Purchased';
+  linkedTaskId?: string;
+  linkedTransactionId?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  message: string;
+  type: 'schedule' | 'conflict' | 'birthday' | 'ai' | 'system';
+  zone?: Zone;
+  read: boolean;
+  createdAt: string;
+  actionView?: string;
+}
+
+export interface TimeLog {
+  id: string;
+  taskId: string;
+  taskTitle: string;
+  zone: Zone;
+  projectId?: string;
+  durationMinutes: number;
+  note?: string;
+  loggedAt: string;
 }
 
 export const DEFAULT_PRIORITY_LEVELS: string[] = [

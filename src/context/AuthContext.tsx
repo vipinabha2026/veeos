@@ -15,6 +15,7 @@ interface AuthContextValue {
     email: string,
     password: string
   ) => Promise<{ error: string | null; needsConfirmation?: boolean }>;
+  resetPasswordForEmail: (email: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
 }
 
@@ -83,6 +84,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { error: null, needsConfirmation };
   };
 
+  const resetPasswordForEmail = async (email: string) => {
+    if (!supabase) {
+      return { error: 'Supabase is not configured yet.' };
+    }
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+    return { error: error ? error.message : null };
+  };
+
   const signOut = async () => {
     if (!supabase) return;
     await supabase.auth.signOut();
@@ -97,6 +106,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         session,
         signInWithEmail,
         signUpWithEmail,
+        resetPasswordForEmail,
         signOut,
       }}
     >

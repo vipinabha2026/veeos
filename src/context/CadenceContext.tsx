@@ -1,5 +1,14 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createEmptyState, createSeedState, DEFAULT_CUSTOM_BRANDS } from '../data/seed';
+import type {
+  TaskAttachment,
+  TaskComment,
+  TaskLinkedExpense,
+  DynamicWallet,
+  BirthdayEvent,
+  AppNotification,
+  TimeLog,
+} from '../types/cadence';
 import { supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 import type { EncryptedVaultPayload } from '../utils/cryptoVault';
@@ -252,6 +261,8 @@ interface CadenceContextValue {
         | 'completedOnTime'
         | 'recurrenceRule'
         | 'recurrenceLabel'
+        | 'notes'
+        | 'status'
       >
     >
   ) => void;
@@ -338,6 +349,37 @@ interface CadenceContextValue {
   }) => string;
   updateProjectStatus: (projectId: string, status: ProjectStatus) => void;
   deleteProject: (projectId: string) => void;
+  moveTaskToProject: (taskId: string, targetProjectId: string) => void;
+  renameProject: (
+    projectId: string,
+    updates: { name?: string; zone?: Zone; color?: string; tag?: string }
+  ) => void;
+  deleteProjectWithTransfer: (
+    projectId: string,
+    mode: 'transfer' | 'inbox' | 'delete',
+    targetProjectId?: string
+  ) => void;
+  addTaskAttachment: (
+    taskId: string,
+    attachment: Omit<TaskAttachment, 'id' | 'createdAt'>
+  ) => void;
+  deleteTaskAttachment: (taskId: string, attachmentId: string) => void;
+  addTaskComment: (taskId: string, text: string, author?: string) => void;
+  upsertTaskLinkedExpense: (
+    taskId: string,
+    expense: TaskLinkedExpense | null
+  ) => void;
+  addTimeLog: (log: Omit<TimeLog, 'id' | 'loggedAt'>) => void;
+  updateWallets: (wallets: DynamicWallet[]) => void;
+  addBirthdayEvent: (ev: Omit<BirthdayEvent, 'id' | 'createdAt'>) => string;
+  updateBirthdayEvent: (id: string, patch: Partial<BirthdayEvent>) => void;
+  deleteBirthdayEvent: (id: string) => void;
+  addNotification: (
+    n: Omit<AppNotification, 'id' | 'createdAt' | 'read'>
+  ) => void;
+  markNotificationRead: (id: string) => void;
+  dismissNotification: (id: string) => void;
+  clearAllNotifications: () => void;
   updateStartupFields: (
     projectId: string,
     patch: Partial<
@@ -2650,6 +2692,344 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
       }))
     );
   };
+
+  const moveTaskToProject: CadenceContextValue['moveTaskToProject'] = (
+    taskId,
+    targetProjectId
+  ) => {
+    setState((prev) => {
+      const targetProj = prev.projects.find((p) => p.id === targetProjectId);
+      const nextZone: Zone = targetProj
+        ? targetProj.zone ??
+          (targetProj.pillar === 'Startup Sprints'
+            ? 'Projects'
+            : targetProj.pillar === 'Core Job & Ops'
+            ? 'Work'
+            : 'Personal')
+        : 'Personal';
+      const nextTag = targetProj?.name ?? 'Inbox';
+      return {
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                projectId: targetProjectId,
+                zone: nextZone,
+                projectTag: nextTag,
+              }
+            : t
+        ),
+      };
+    });
+  };
+
+  const renameProject: CadenceContextValue['renameProject'] = (
+    projectId,
+    updates
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) => {
+        if (p.id !== projectId) return p;
+        const nextZone = updates.zone ?? p.zone;
+        const nextPillar =
+          updates.zone === 'Work'
+            ? 'Core Job & Ops'
+            : updates.zone === 'Projects'
+            ? 'Startup Sprints'
+            : updates.zone === 'Personal'
+            ? 'Personal & Family'
+            : p.pillar;
+        return {
+          ...p,
+          ...updates,
+          zone: nextZone,
+          pillar: nextPillar,
+        };
+      }),
+      tasks: prev.tasks.map((t) =>
+        t.projectId === projectId
+          ? {
+              ...t,
+              projectTag: updates.name ?? t.projectTag,
+              zone: updates.zone ?? t.zone,
+            }
+          : t
+      ),
+    }));
+  };
+
+  const deleteProjectWithTransfer: CadenceContextValue['deleteProjectWithTransfer'] =
+    (projectId, mode, targetProjectId) => {
+      const removed = state.projects.find((p) => p.id === projectId);
+      if (!removed) return;
+      const prevSnapshot = {
+        projects: state.projects,
+        tasks: state.tasks,
+        scheduleBlocks: state.scheduleBlocks,
+      };
+      setState((prev) => {
+        const targetProj =
+          mode === 'transfer' && targetProjectId
+            ? prev.projects.find((p) => p.id === targetProjectId)
+            : undefined;
+        let nextTasks = prev.tasks;
+        if (mode === 'delete') {
+          nextTasks = prev.tasks.filter((t) => t.projectId !== projectId);
+        } else if (mode === 'transfer' && targetProj) {
+          const tz =
+            targetProj.zone ??
+            (targetProj.pillar === 'Startup Sprints'
+              ? 'Projects'
+              : targetProj.pillar === 'Core Job & Ops'
+              ? 'Work'
+              : 'Personal');
+          nextTasks = prev.tasks.map((t) =>
+            t.projectId === projectId
+              ? {
+                  ...t,
+                  projectId: targetProj.id,
+                  projectTag: targetProj.name,
+                  zone: tz,
+                }
+              : t
+          );
+        } else {
+          // inbox / unassigned
+          nextTasks = prev.tasks.map((t) =>
+            t.projectId === projectId
+              ? {
+                  ...t,
+                  projectId: 'inbox-unassigned',
+                  projectTag: 'Inbox',
+                }
+              : t
+          );
+        }
+        return {
+          ...prev,
+          projects: prev.projects.filter((p) => p.id !== projectId),
+          tasks: nextTasks,
+          scheduleBlocks: prev.scheduleBlocks.map((b) =>
+            b.assignedProjectId === projectId
+              ? {
+                  ...b,
+                  assignedProjectId:
+                    mode === 'transfer' ? targetProjectId : undefined,
+                }
+              : b
+          ),
+        };
+      });
+      registerUndo(`Deleted project "${removed.name}"`, () =>
+        setState((prev) => ({
+          ...prev,
+          ...prevSnapshot,
+        }))
+      );
+    };
+
+  const addTaskAttachment: CadenceContextValue['addTaskAttachment'] = (
+    taskId,
+    attachment
+  ) => {
+    const item: TaskAttachment = {
+      ...attachment,
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? { ...t, attachments: [...(t.attachments ?? []), item] }
+          : t
+      ),
+    }));
+  };
+
+  const deleteTaskAttachment: CadenceContextValue['deleteTaskAttachment'] = (
+    taskId,
+    attachmentId
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              attachments: (t.attachments ?? []).filter(
+                (a) => a.id !== attachmentId
+              ),
+            }
+          : t
+      ),
+    }));
+  };
+
+  const addTaskComment: CadenceContextValue['addTaskComment'] = (
+    taskId,
+    text,
+    author = 'Vipin Kumar'
+  ) => {
+    if (!text.trim()) return;
+    const comment: TaskComment = {
+      id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      author,
+      text: text.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? { ...t, comments: [...(t.comments ?? []), comment] }
+          : t
+      ),
+    }));
+  };
+
+  const upsertTaskLinkedExpense: CadenceContextValue['upsertTaskLinkedExpense'] =
+    (taskId, expense) => {
+      setState((prev) => {
+        const task = prev.tasks.find((t) => t.id === taskId);
+        if (!task) return prev;
+        let nextTransactions = [...prev.transactions];
+        let nextExpense = expense;
+
+        if (expense && expense.status === 'Paid' && expense.amount > 0) {
+          const txId =
+            expense.transactionId ||
+            `tx-task-${taskId}`;
+          nextExpense = { ...expense, transactionId: txId };
+          const existingIdx = nextTransactions.findIndex((tx) => tx.id === txId);
+          const txRecord = {
+            id: txId,
+            title: `${task.title}${expense.walletName ? ` (${expense.walletName})` : ''}`,
+            date: new Date().toISOString().slice(0, 10),
+            description: `${task.title}${expense.walletName ? ` (${expense.walletName})` : ''}`,
+            amount: expense.amount,
+            type: 'Expense' as const,
+            bucket: 'Personal' as const,
+            recurring: false,
+            category: expense.category || 'Task Expense',
+            accountId: expense.walletId,
+          };
+          if (existingIdx >= 0) {
+            nextTransactions[existingIdx] = {
+              ...nextTransactions[existingIdx],
+              ...txRecord,
+            };
+          } else {
+            nextTransactions = [txRecord, ...nextTransactions];
+          }
+        } else if (!expense && task.linkedExpense?.transactionId) {
+          nextTransactions = nextTransactions.filter(
+            (tx) => tx.id !== task.linkedExpense?.transactionId
+          );
+        }
+
+        return {
+          ...prev,
+          transactions: nextTransactions,
+          tasks: prev.tasks.map((t) =>
+            t.id === taskId
+              ? { ...t, linkedExpense: nextExpense ?? undefined }
+              : t
+          ),
+        };
+      });
+    };
+
+  const addTimeLog: CadenceContextValue['addTimeLog'] = (log) => {
+    const entry: TimeLog = {
+      ...log,
+      id: `tlog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      loggedAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      timeLogs: [entry, ...(prev.timeLogs ?? [])],
+    }));
+  };
+
+  const updateWallets: CadenceContextValue['updateWallets'] = (wallets) => {
+    setState((prev) => ({ ...prev, wallets }));
+  };
+
+  const addBirthdayEvent: CadenceContextValue['addBirthdayEvent'] = (ev) => {
+    const id = `bday-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const record: BirthdayEvent = {
+      ...ev,
+      id,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      birthdaysEvents: [record, ...(prev.birthdaysEvents ?? [])],
+    }));
+    return id;
+  };
+
+  const updateBirthdayEvent: CadenceContextValue['updateBirthdayEvent'] = (
+    id,
+    patch
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      birthdaysEvents: (prev.birthdaysEvents ?? []).map((b) =>
+        b.id === id ? { ...b, ...patch } : b
+      ),
+    }));
+  };
+
+  const deleteBirthdayEvent: CadenceContextValue['deleteBirthdayEvent'] = (
+    id
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      birthdaysEvents: (prev.birthdaysEvents ?? []).filter((b) => b.id !== id),
+    }));
+  };
+
+  const addNotification: CadenceContextValue['addNotification'] = (n) => {
+    const item: AppNotification = {
+      ...n,
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      read: false,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      notifications: [item, ...(prev.notifications ?? [])].slice(0, 50),
+    }));
+  };
+
+  const markNotificationRead: CadenceContextValue['markNotificationRead'] = (
+    id
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      notifications: (prev.notifications ?? []).map((n) =>
+        n.id === id ? { ...n, read: true } : n
+      ),
+    }));
+  };
+
+  const dismissNotification: CadenceContextValue['dismissNotification'] = (
+    id
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      notifications: (prev.notifications ?? []).filter((n) => n.id !== id),
+    }));
+  };
+
+  const clearAllNotifications: CadenceContextValue['clearAllNotifications'] =
+    () => {
+      setState((prev) => ({ ...prev, notifications: [] }));
+    };
 
   const updateStartupFields: CadenceContextValue['updateStartupFields'] = (
     projectId,
@@ -6188,6 +6568,22 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         addProject,
         updateProjectStatus,
         deleteProject,
+        moveTaskToProject,
+        renameProject,
+        deleteProjectWithTransfer,
+        addTaskAttachment,
+        deleteTaskAttachment,
+        addTaskComment,
+        upsertTaskLinkedExpense,
+        addTimeLog,
+        updateWallets,
+        addBirthdayEvent,
+        updateBirthdayEvent,
+        deleteBirthdayEvent,
+        addNotification,
+        markNotificationRead,
+        dismissNotification,
+        clearAllNotifications,
         updateStartupFields,
         addStartupMetric,
         updateStartupMetric,

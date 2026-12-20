@@ -64,7 +64,6 @@ import {
   CloseIcon,
   ExpandIcon,
   LowEnergyIcon,
-  VeeOsMark,
 } from './Icons';
 
 interface AiCopilotModalProps {
@@ -225,6 +224,7 @@ export function AiCopilotModal({
   } = useCadence();
 
   const [expandedWidth, setExpandedWidth] = useState(false);
+  const [copilotSettingsOpen, setCopilotSettingsOpen] = useState(false);
   const [zoneOverride, setZoneOverride] = useState<{
     forZone: Zone;
     scope: CopilotZoneFilter;
@@ -5209,20 +5209,74 @@ ${JSON.stringify(workspaceSnapshot)}`;
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="flex h-8 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5E7EB] bg-white px-0.5 shadow-2xs">
-                <VeeOsMark className="h-5.5 w-6.5" />
+                <span className="text-[18px] leading-none" aria-hidden="true">
+                  🪄
+                </span>
               </span>
               <div className="min-w-0">
                 <h2 className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-[#0F172A]">
                   VeeOS Co-Pilot
                 </h2>
-                <p className="flex items-center gap-1.5 truncate text-[11px] text-[#475569]">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#10B981]" />
-                  <span>Active • Cross-Zone</span>
-                </p>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="relative flex shrink-0 items-center gap-1.5">
+              {/* Co-Pilot Settings Gear */}
+              <button
+                type="button"
+                onClick={() => setCopilotSettingsOpen((v) => !v)}
+                title="Co-Pilot Settings"
+                aria-label="Co-Pilot Settings"
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border text-[12px] transition-colors ${
+                  copilotSettingsOpen
+                    ? 'border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5]'
+                    : 'border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                }`}
+              >
+                ⚙
+              </button>
+              {copilotSettingsOpen && (
+                <div className="absolute right-0 top-9 z-50 w-64 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                    <span className="text-xs font-semibold text-slate-900">Co-Pilot Settings</span>
+                    <button
+                      type="button"
+                      onClick={() => setCopilotSettingsOpen(false)}
+                      className="text-xs text-slate-400 hover:text-slate-700"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-semibold uppercase text-slate-500">Zone Scope</div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(['All Zones', 'Work', 'Projects', 'Personal'] as const).map((z) => {
+                        const scopeVal = z === 'All Zones' ? 'All' : z;
+                        const active = (zoneOverride?.scope ?? 'All') === scopeVal;
+                        return (
+                          <button
+                            key={z}
+                            type="button"
+                            onClick={() =>
+                              setZoneOverride({
+                                forZone: state.activeZone ?? 'Personal',
+                                scope: scopeVal,
+                              })
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium ${
+                              active
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            {z}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
               {/* Expand / Collapse Width Toggle (400px <-> 680px) */}
               <button
                 type="button"
@@ -5264,7 +5318,8 @@ ${JSON.stringify(workspaceSnapshot)}`;
             </div>
           </div>
 
-          {/* Sub-Header: Live Context Pill + Energy/Pace Toggle */}
+          {/* Sub-Header: Live Context Pill + Energy/Pace Toggle (moved to Settings) */}
+          {false && (
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
             {/* Clickable Viewing: [Page] • [Scope] Pill with Dropdown */}
             <div className="relative">
@@ -5344,10 +5399,11 @@ ${JSON.stringify(workspaceSnapshot)}`;
               )}
             </button>
           </div>
+          )}
         </div>
 
         {/* Chat Stream */}
-        <div className="flex-1 space-y-3.5 overflow-y-auto bg-[#F8FAFC] p-4">
+        <div className="flex-1 space-y-3.5 overflow-y-auto bg-gradient-to-br from-[#F5F3FF] via-[#FFFFFF] to-[#ECFEFF] p-4">
           {!state.geminiApiKey && (
             <form
               onSubmit={(e) => {
@@ -5390,8 +5446,18 @@ ${JSON.stringify(workspaceSnapshot)}`;
                   }`}
                 >
                   {m.role === 'user' ? (
-                    <div className="max-w-[85%] rounded-[14px] rounded-br-[4px] bg-[#0F172A] px-[14px] py-[10px] text-[13px] leading-[1.45] text-white shadow-2xs">
-                      <p className="whitespace-pre-wrap">{m.text}</p>
+                    <div className="flex flex-col items-end gap-1 max-w-[85%]">
+                      <div className="rounded-[14px] rounded-br-[4px] bg-[#0F172A] px-[14px] py-[10px] text-[13px] leading-[1.45] text-white shadow-2xs">
+                        <p className="whitespace-pre-wrap">{m.text}</p>
+                      </div>
+                      <span className="text-[10px] tabular-nums text-slate-400 px-1">
+                        {new Date(
+                          (m as { createdAt?: string }).createdAt ?? Date.now()
+                        ).toLocaleTimeString('en-IN', {
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </span>
                     </div>
                   ) : (
                     <CopilotMessageCard

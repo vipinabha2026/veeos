@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import React, { useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useCadence } from '../context/CadenceContext';
+import { DynamicWalletBuilder } from './DynamicWalletBuilder';
 import {
   formatMoney,
   formatPillarLabel,
@@ -98,7 +99,7 @@ export function SettingsView({
   onOpenCloudSync?: () => void;
   initialSection?: SettingsSection;
 }) {
-  const { user } = useAuth();
+  const { user, signOut } = useAuth();
   const {
     state,
     cloudSyncStatus,
@@ -1582,6 +1583,7 @@ export function SettingsView({
 
             return (
               <div className="space-y-5">
+                <DynamicWalletBuilder />
                 {/* Income & Wallet Percentages */}
                 <section className="rounded-[20px] border border-[#E5E7E0] bg-white p-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1714,7 +1716,8 @@ export function SettingsView({
                     </div>
                   </div>
 
-                  {/* 3-Wallet Percentages */}
+                  {/* 3-Wallet Percentages (replaced by DynamicWalletBuilder) */}
+                  {false && (
                   <div className="mt-4 rounded-xl border border-[#EAECE5] bg-[#FAFBF8] p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="text-[12.5px] font-semibold text-[#18191B]">
@@ -1841,6 +1844,7 @@ export function SettingsView({
                       </div>
                     </div>
                   </div>
+                  )}
                 </section>
 
                 {/* 1st-of-Month Standing Transfer Rules */}
@@ -2278,12 +2282,23 @@ export function SettingsView({
             return (
             <div className="space-y-5">
             <section className="rounded-[20px] border border-[#E5E7E0] bg-white p-6">
-              <h2 className="text-[15px] font-semibold text-[#18191B]">
-                Profile &amp; Daily Boundaries
-              </h2>
-              <p className="mt-0.5 text-[12px] text-[#6C6E68]">
-                Set your name, work hours, and rest cutoff target.
-              </p>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#18191B]">
+                    Profile &amp; Daily Boundaries
+                  </h2>
+                  <p className="mt-0.5 text-[12px] text-[#6C6E68]">
+                    Set your name, work hours, and rest cutoff target.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void signOut()}
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  Sign Out {user?.email ? `(${user.email})` : ''}
+                </button>
+              </div>
 
               <div className="mt-4 space-y-3.5">
                 <div className="rounded-xl bg-[#F5F6F0] p-3">
@@ -2877,7 +2892,49 @@ export function SettingsView({
 
           {/* 7. BACKUPS & START FRESH */}
           {activeSection === 'backups' && (
-            <section className="rounded-[20px] border border-[#E5E7E0] bg-white p-6">
+            <section className="rounded-[20px] border border-[#E5E7E0] bg-white p-6 space-y-5">
+              {/* Storage & Data Quota */}
+              {(() => {
+                const jsonBytes = new Blob([JSON.stringify(state)]).size;
+                const usedMb = jsonBytes / (1024 * 1024);
+                const limitMb = 10; // Local + Worker sync payload budget
+                const pct = Math.min(100, Math.round((usedMb / limitMb) * 100));
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-[13px] font-semibold text-slate-900">
+                          Storage &amp; Data Quota
+                        </h3>
+                        <p className="text-[11.5px] text-slate-500">
+                          Max file attachment: 5 MB · Sync payload limit: {limitMb} MB
+                        </p>
+                      </div>
+                      <span className="text-xs font-semibold tabular-nums text-slate-700">
+                        {usedMb.toFixed(2)} MB / {limitMb} MB ({pct}%)
+                      </span>
+                    </div>
+                    <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          pct > 85
+                            ? 'bg-rose-500'
+                            : pct > 60
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${Math.max(2, pct)}%` }}
+                      />
+                    </div>
+                    {pct > 85 && (
+                      <p className="mt-1.5 text-[11px] font-medium text-rose-600">
+                        Approaching sync storage limit. Consider archiving old notes or exporting a backup.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
               <h2 className="text-[15px] font-semibold text-[#18191B]">
                 Backups &amp; Reset
               </h2>

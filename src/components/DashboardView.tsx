@@ -1,6 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCadence } from '../context/CadenceContext';
+import { TaskDetailDrawer } from './TaskDetailDrawer';
+import type { Task } from '../types/cadence';
+import { RiPencilLine } from 'react-icons/ri';
 import {
   ENERGY_LEVELS,
   PILLAR_COLORS,
@@ -83,6 +86,7 @@ export function DashboardView({
   openTaskModalExternal,
   onCloseTaskModalExternal,
 }: DashboardViewProps) {
+  const [detailTask, setDetailTask] = useState<Task | null>(null);
   const {
     state,
     activeSprintTaskId,
@@ -1524,6 +1528,14 @@ export function DashboardView({
                             </span>
                             <button
                               type="button"
+                              onClick={() => setDetailTask(task)}
+                              title="Edit task, move project, or add expense"
+                              className="rounded-xl border border-[#EAECE5] bg-white p-1.5 text-[#6C6E68] hover:border-[#CBD5E1] hover:text-[#111827]"
+                            >
+                              <RiPencilLine className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => deleteTask(task.id)}
                               aria-label={`Move ${task.title} to Trash`}
                               className="rounded-full p-1 text-[#8C8E87] opacity-0 transition-opacity hover:bg-[#FFF1F2] hover:text-red-600 group-hover:opacity-100 focus:opacity-100"
@@ -1592,6 +1604,14 @@ export function DashboardView({
                             <span className="rounded-xl border border-[#EAECE5] bg-[#FAFBF8] px-2.5 py-1 text-[11px] font-medium text-[#6C6E68] tabular-nums">
                               {task.durationMinutes}m
                             </span>
+                            <button
+                              type="button"
+                              onClick={() => setDetailTask(task)}
+                              title="Edit task, move project, or add expense"
+                              className="rounded-xl border border-[#EAECE5] bg-white p-1.5 text-[#6C6E68] hover:border-[#CBD5E1] hover:text-[#111827]"
+                            >
+                              <RiPencilLine className="h-3.5 w-3.5" />
+                            </button>
                             {!isDone && (
                               <button
                                 type="button"
@@ -3398,6 +3418,10 @@ export function DashboardView({
           </div>
         </form>
       </Modal>
+      <TaskDetailDrawer
+        task={detailTask}
+        onClose={() => setDetailTask(null)}
+      />
     </motion.div>
   );
 }

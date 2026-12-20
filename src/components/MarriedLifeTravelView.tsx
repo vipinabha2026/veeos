@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useCadence } from '../context/CadenceContext';
+import { BirthdaysEventsView } from './BirthdaysEventsView';
 import {
   formatMoney,
   type LifeCommitment,
@@ -124,6 +125,7 @@ export function MarriedLifeTravelView({
 
   return (
     <div className="space-y-8">
+      <BirthdaysEventsView />
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>

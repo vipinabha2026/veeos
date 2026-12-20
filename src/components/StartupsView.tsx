@@ -28,6 +28,7 @@ import {
 } from '../utils/statusStyles';
 import { BrandLogo } from './BrandLogo';
 import { Modal } from './Modal';
+import { OfficeProjectsWorkspace } from './OfficeProjectsWorkspace';
 import { ScheduleSlotPicker } from './ScheduleSlotPicker';
 import { selectProjectsForZone } from '../utils/zoneFirewall';
 
@@ -39,7 +40,11 @@ const STAGES: NonNullable<Project['stage']>[] = [
   'Parked',
 ];
 
-export function StartupsView() {
+export function StartupsView({
+  onOpenProjectSettings,
+}: {
+  onOpenProjectSettings?: () => void;
+} = {}) {
   const {
     state,
     addProject,
@@ -296,7 +301,7 @@ export function StartupsView() {
                   : 'text-[#6C6E68] hover:text-[#18191B]'
               }`}
             >
-              <span>Team Board</span>
+              <span>{isWorkZone ? 'Task Board' : 'Team Board'}</span>
               {waitingCount > 0 && (
                 <span className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
                   effectiveTab === 'board' ? 'bg-white/20 text-white' : 'bg-[#F3F4EE] text-[#18191B]'
@@ -325,7 +330,17 @@ export function StartupsView() {
         );
       })()}
 
-      {effectiveTab === 'overview' && (
+      {effectiveTab === 'overview' && isWorkZone && (
+        <OfficeProjectsWorkspace
+          startups={startups}
+          selectedStartup={selectedStartup}
+          onSelectProject={setSelectedStartupId}
+          onOpenAddProject={openAddProjectModal}
+          onOpenProjectSettings={onOpenProjectSettings}
+        />
+      )}
+
+      {effectiveTab === 'overview' && !isWorkZone && (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Project Selector */}
         <div className="space-y-2.5 lg:col-span-4">

@@ -1,6 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useState } from 'react';
 import { AiCopilotModal } from './components/AiCopilotModal';
+import { AuthGateView } from './components/AuthGateView';
+import { useAuth } from './context/AuthContext';
 import { AssetsView } from './components/AssetsView';
 import { BlueprintView } from './components/BlueprintView';
 import { CalendarView } from './components/CalendarView';
@@ -223,7 +225,14 @@ function CadenceShell() {
           {activeView === 'calendar' && <CalendarView />}
           {activeView === 'notes' && <NotesView onNavigate={setActiveView} />}
           {activeView === 'reports' && <ReportsView />}
-          {activeView === 'startups' && <StartupsView />}
+          {activeView === 'startups' && (
+            <StartupsView
+              onOpenProjectSettings={() => {
+                setSettingsSection('options');
+                setActiveView('settings');
+              }}
+            />
+          )}
           {activeView === 'career' && <CareerView />}
           {activeView === 'finance' && (
             <FinanceView
@@ -288,12 +297,22 @@ function CadenceShell() {
   );
 }
 
+function AuthGateWrapper({ children }: { children: React.ReactNode }) {
+  const { isConfigured, loading, user } = useAuth();
+  if (isConfigured && !loading && !user) {
+    return <AuthGateView />;
+  }
+  return <>{children}</>;
+}
+
 export function App() {
   return (
     <AuthProvider>
-      <CadenceProvider>
-        <CadenceShell />
-      </CadenceProvider>
+      <AuthGateWrapper>
+        <CadenceProvider>
+          <CadenceShell />
+        </CadenceProvider>
+      </AuthGateWrapper>
     </AuthProvider>
   );
 }

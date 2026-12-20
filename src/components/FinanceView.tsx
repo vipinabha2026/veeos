@@ -2,6 +2,15 @@ import { AnimatePresence, motion } from 'framer-motion';
 import React, { useMemo, useState } from 'react';
 import { useCadence } from '../context/CadenceContext';
 import {
+  RiPencilLine,
+  RiDeleteBin6Line,
+  RiWallet3Line,
+  RiBankCardLine,
+  RiSafe2Line,
+  RiLineChartLine,
+} from 'react-icons/ri';
+import { DynamicWalletBuilder } from './DynamicWalletBuilder';
+import {
   ASSET_CLASSES,
   formatMoney,
   type AssetClass,
@@ -55,7 +64,7 @@ export function FinanceView({
 
   const [ritualOpen, setRitualOpen] = useState(false);
   const [financeTab, setFinanceTab] = useState<
-    'overview' | 'accounts' | 'savings' | 'investments'
+    'overview' | 'accounts' | 'savings' | 'investments' | 'command'
   >('overview');
   const [ritualStep, setRitualStep] = useState(1);
   const [ritualInflowsVerified, setRitualInflowsVerified] = useState(false);
@@ -405,30 +414,54 @@ export function FinanceView({
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-[20px] border border-[#E5E7E0] bg-white p-5">
+          <div className="mb-3 inline-flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+            <RiWallet3Line className="h-4 w-4" />
+          </div>
           <div className="text-[11.5px] font-medium text-[#6C6E68]">
             {isPartner ? 'Joint / Shared Inflow' : 'Monthly Income'}
           </div>
-          <div className="mt-1.5 text-xl font-semibold text-[#18191B] tabular-nums">
+          <div className="mt-1 text-xl font-semibold text-[#18191B] tabular-nums">
             {isPartner ? '••••••' : formatMoney(monthlyIncome, state.currency)}
           </div>
         </div>
 
         <div className="rounded-[20px] border border-[#E5E7E0] bg-white p-5">
+          <div className="mb-3 inline-flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+            <RiBankCardLine className="h-4 w-4" />
+          </div>
           <div className="text-[11.5px] font-medium text-[#6C6E68]">
             {isPartner ? 'Joint Outflow & Savings' : 'Monthly Expenses & Savings'}
           </div>
-          <div className="mt-1.5 text-xl font-semibold text-[#18191B] tabular-nums">
+          <div className="mt-1 text-xl font-semibold text-[#18191B] tabular-nums">
             {isPartner
               ? formatMoney(bucketTotals.Joint.exp, state.currency)
               : formatMoney(monthlyExpense, state.currency)}
           </div>
+          {!isPartner && monthlyIncome > 0 && (
+            <div className="mt-2.5 space-y-1">
+              <div className="text-[10.5px] text-[#6C6E68] tabular-nums">
+                {Math.min(100, Math.round((monthlyExpense / monthlyIncome) * 100))}% of income allocated
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-indigo-600 transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.round((monthlyExpense / monthlyIncome) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="rounded-[20px] border border-[#E5E7E0] bg-white p-5">
+          <div className="mb-3 inline-flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+            <RiSafe2Line className="h-4 w-4" />
+          </div>
           <div className="text-[11.5px] font-medium text-[#6C6E68]">
             {isPartner ? 'Travel Jar Saved' : 'Net Monthly Surplus'}
           </div>
-          <div className="mt-1.5 text-xl font-semibold text-[#15803D] tabular-nums">
+          <div className="mt-1 text-xl font-semibold text-[#15803D] tabular-nums">
             {isPartner
               ? formatMoney(
                   state.trips.reduce((s, t) => s + t.saved, 0),
@@ -439,21 +472,25 @@ export function FinanceView({
         </div>
 
         <div className="rounded-[20px] border border-[#E5E7E0] bg-white p-5">
+          <div className="mb-3 inline-flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+            <RiLineChartLine className="h-4 w-4" />
+          </div>
           <div className="text-[11.5px] font-medium text-[#6C6E68]">
             Investment Portfolio
           </div>
-          <div className="mt-1.5 text-xl font-semibold text-[#18191B] tabular-nums">
+          <div className="mt-1 text-xl font-semibold text-[#18191B] tabular-nums">
             {formatMoney(totalPortfolio, state.currency)}
           </div>
-          <div className="mt-0.5 text-[11.5px] text-[#15803D] tabular-nums">
-            {totalGain >= 0 ? '+' : ''}
+          <div className="mt-2 inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-[#15803D] tabular-nums">
+            {totalGain >= 0 ? '▲ +' : ''}
             {formatMoney(totalGain, state.currency)} ({totalGainPct}%)
           </div>
         </div>
       </div>
 
       {/* Clean Horizontal Sub-Tabs (Keeps Finances Clutter-Free) */}
-      <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#E5E7E0] bg-[#F3F4EE] p-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E7E0] bg-[#F3F4EE] p-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
         {(
           [
             { id: 'overview', label: `Overview & Expenses (${filteredTx.length})` },
@@ -484,6 +521,36 @@ export function FinanceView({
             </button>
           );
         })}
+        </div>
+        <div className="flex items-center gap-1.5 pr-1">
+          <input
+            type="month"
+            aria-label="Filter by month"
+            value={txDateFilter.from ? txDateFilter.from.slice(0, 7) : ''}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (!val) {
+                setTxDateFilter(DEFAULT_DATE_RANGE);
+              } else {
+                setTxDateFilter({
+                  preset: 'custom',
+                  from: `${val}-01`,
+                  to: `${val}-31`,
+                });
+              }
+            }}
+            className="rounded-xl border border-[#E5E7E0] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#18191B]"
+          />
+          {txDateFilter.from && (
+            <button
+              type="button"
+              onClick={() => setTxDateFilter(DEFAULT_DATE_RANGE)}
+              className="rounded-xl bg-white px-2.5 py-1 text-[11px] font-medium text-[#6C6E68] ring-1 ring-[#E5E7E0] hover:text-[#18191B]"
+            >
+              All
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Combined Household Salary Router & Standing Instructions */}
@@ -498,6 +565,21 @@ export function FinanceView({
               <span className="rounded-full border border-[#E5E7EB] bg-[#FAFAFA] px-2.5 py-0.5 text-[11px] font-medium text-[#374151] tabular-nums">
                 {executedSiCount} / {state.standingInstructions.length} Done
               </span>
+              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10.5px] font-medium text-indigo-700">
+                1st of the Month
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                style={{
+                  width: `${
+                    state.standingInstructions.length > 0
+                      ? Math.round((executedSiCount / state.standingInstructions.length) * 100)
+                      : 0
+                  }%`,
+                }}
+              />
             </div>
             <p className="mt-1 text-[12px] text-[#6B7280] tabular-nums">
               {isPartner
@@ -751,7 +833,10 @@ export function FinanceView({
 
       {/* Three-Bucket Architecture Overview + 1st-of-Month Allocation */}
       {financeTab === 'savings' && (
-      <div className="space-y-3">
+      <div className="space-y-4">
+        <DynamicWalletBuilder />
+        {false && (
+        <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-[14.5px] font-semibold text-[#0F172A]">
             Simple 3-Wallet Money Manager
@@ -853,6 +938,8 @@ export function FinanceView({
             );
           })}
         </div>
+        </>
+        )}
       </div>
       )}
 
@@ -1566,16 +1653,18 @@ export function FinanceView({
                                       setBankDraftName(acc.bankName);
                                       setBankDraftRole(acc.role);
                                     }}
-                                    className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#FAFAFA]"
+                                    className="rounded border border-[#E5E7EB] bg-white p-1.5 text-[#475569] hover:bg-[#FAFAFA] hover:text-[#111827]"
+                                    title="Rename"
                                   >
-                                    Rename
+                                    <RiPencilLine className="h-3.5 w-3.5" />
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => deleteBankAccount(acc.id)}
-                                    className="rounded px-2 py-1 text-[11px] text-[#9CA3AF] hover:bg-[#FFF1F2] hover:text-red-600"
+                                    className="rounded p-1.5 text-[#9CA3AF] hover:bg-[#FFF1F2] hover:text-red-600"
+                                    title="Remove"
                                   >
-                                    Remove
+                                    <RiDeleteBin6Line className="h-3.5 w-3.5" />
                                   </button>
                                 </div>
                               )}
