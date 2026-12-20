@@ -11,6 +11,7 @@ import type {
 } from '../types/cadence';
 import { supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
+import { pushTaskToGoogleTasks } from '../utils/googleTasksSync';
 import type { EncryptedVaultPayload } from '../utils/cryptoVault';
 import {
   deleteEventFromGoogleCalendar,
@@ -2023,6 +2024,29 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         ],
       };
     });
+    if (googleAccessToken) {
+      void pushTaskToGoogleTasks(googleAccessToken, {
+        id: newId,
+        title: trimmed,
+        projectId,
+        zone,
+        projectTag,
+        energy,
+        durationMinutes: durationMinutes ?? 30,
+        dueDate,
+        status: status ?? 'Todo',
+        notes: `[${zone ?? 'Personal'}${projectTag ? ` · ${projectTag}` : ''}]`,
+        createdAt: new Date().toISOString(),
+      }).then((gTaskId) => {
+        if (!gTaskId) return;
+        setState((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            t.id === newId ? { ...t, googleTaskId: gTaskId } : t
+          ),
+        }));
+      });
+    }
     return newId;
   };
 
