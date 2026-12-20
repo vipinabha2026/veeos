@@ -121,7 +121,7 @@ export function playExtendTimeSound(): void {
 }
 
 /**
- * Crisp two-note confirmation chime when completing a task.
+ * Crisp pleasant confirmation chime when completing a task.
  */
 export function playTaskCompleteSound(): void {
   if (!isSoundEnabled()) return;
@@ -131,8 +131,9 @@ export function playTaskCompleteSound(): void {
     if (ctx.state === 'suspended') {
       void ctx.resume();
     }
-    playTone(ctx, 659.25, 0.0, 0.18, 0.09, 'sine');
-    playTone(ctx, 987.77, 0.08, 0.28, 0.1, 'sine');
+    playTone(ctx, 587.33, 0.0, 0.18, 0.13, 'sine');
+    playTone(ctx, 880.0, 0.07, 0.24, 0.14, 'triangle');
+    playTone(ctx, 1174.66, 0.14, 0.34, 0.11, 'sine');
   } catch {
     // ignore
   }

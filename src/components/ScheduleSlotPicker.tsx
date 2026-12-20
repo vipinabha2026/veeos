@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { ClockTimePicker, formatTimeDisplay12 } from './ClockTimePicker';
 
 const DAY_PRESETS = [
   'Mon–Sat',
@@ -14,20 +15,6 @@ const DAY_PRESETS = [
 
 type DayPreset = (typeof DAY_PRESETS)[number];
 
-const TIME_OPTIONS: Array<{ value: string; label: string }> = (() => {
-  const list: Array<{ value: string; label: string }> = [];
-  for (let m = 5 * 60; m <= 23 * 60 + 30; m += 30) {
-    const h24 = Math.floor(m / 60);
-    const min = m % 60;
-    const value = `${String(h24).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
-    const period = h24 >= 12 ? 'PM' : 'AM';
-    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-    const label = `${h12}:${String(min).padStart(2, '0')} ${period}`;
-    list.push({ value, label });
-  }
-  return list;
-})();
-
 function to24h(raw: string): string | null {
   const clean = raw.trim().toUpperCase().replace(/\s+/g, '');
   const m = clean.match(/^(\d{1,2})(?::(\d{2}))?(AM|PM)?$/);
@@ -38,20 +25,12 @@ function to24h(raw: string): string | null {
   if (mer === 'PM' && h < 12) h += 12;
   if (mer === 'AM' && h === 12) h = 0;
   if (h < 0 || h > 23 || min < 0 || min > 59) return null;
-  const snappedMin = min >= 30 ? 30 : 0;
+  const snappedMin = min;
   return `${String(h).padStart(2, '0')}:${String(snappedMin).padStart(2, '0')}`;
 }
 
 function formatHHMM12(hhmm: string): string {
-  const found = TIME_OPTIONS.find((t) => t.value === hhmm);
-  if (found) return found.label;
-  const [hStr, mStr] = hhmm.split(':');
-  const h24 = Number(hStr);
-  const min = Number(mStr);
-  if (Number.isNaN(h24) || Number.isNaN(min)) return hhmm;
-  const period = h24 >= 12 ? 'PM' : 'AM';
-  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-  return `${h12}:${String(min).padStart(2, '0')} ${period}`;
+  return formatTimeDisplay12(hhmm);
 }
 
 function parseSlotString(
@@ -159,7 +138,7 @@ export function ScheduleSlotPicker({
           value={parsed.dayPreset}
           onChange={(e) => emit({ dayPreset: e.target.value as DayPreset })}
           className={`rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[#0F172A] focus:border-[#4F46E5] focus:outline-none ${
-            compact ? 'py-1.5 text-[12px]' : 'py-2 text-[12.5px]'
+            compact ? 'py-1.5 text-[11.5px]' : 'py-2 text-[12.5px]'
           }`}
         >
           {DAY_PRESETS.map((d) => (
@@ -169,35 +148,21 @@ export function ScheduleSlotPicker({
           ))}
         </select>
 
-        <select
-          aria-label="Schedule start time"
+        <ClockTimePicker
+          prefix="From"
+          ariaLabel="Schedule start time"
           value={parsed.startTime}
-          onChange={(e) => emit({ startTime: e.target.value })}
-          className={`rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[#0F172A] tabular-nums focus:border-[#4F46E5] focus:outline-none ${
-            compact ? 'py-1.5 text-[12px]' : 'py-2 text-[12.5px]'
-          }`}
-        >
-          {TIME_OPTIONS.map((t) => (
-            <option key={`start-${t.value}`} value={t.value}>
-              From {t.label}
-            </option>
-          ))}
-        </select>
+          compact={compact}
+          onChange={(hhmm) => emit({ startTime: hhmm })}
+        />
 
-        <select
-          aria-label="Schedule end time"
+        <ClockTimePicker
+          prefix="To"
+          ariaLabel="Schedule end time"
           value={parsed.endTime}
-          onChange={(e) => emit({ endTime: e.target.value })}
-          className={`rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[#0F172A] tabular-nums focus:border-[#4F46E5] focus:outline-none ${
-            compact ? 'py-1.5 text-[12px]' : 'py-2 text-[12.5px]'
-          }`}
-        >
-          {TIME_OPTIONS.map((t) => (
-            <option key={`end-${t.value}`} value={t.value}>
-              To {t.label}
-            </option>
-          ))}
-        </select>
+          compact={compact}
+          onChange={(hhmm) => emit({ endTime: hhmm })}
+        />
       </div>
 
       {parsed.dayPreset === 'Specific Date' && (
@@ -230,34 +195,22 @@ export function TimeRangeDropdown({ value, onChange }: TimeRangeDropdownProps) {
 
   return (
     <div className="grid grid-cols-2 gap-1.5">
-      <select
-        aria-label="Start time"
+      <ClockTimePicker
+        ariaLabel="Start time"
         value={parts.start}
-        onChange={(e) =>
-          onChange(`${formatHHMM12(e.target.value)} – ${formatHHMM12(parts.end)}`)
+        compact
+        onChange={(hhmm) =>
+          onChange(`${formatHHMM12(hhmm)} – ${formatHHMM12(parts.end)}`)
         }
-        className="rounded border border-[#E5E7EB] bg-white px-2 py-1 text-[11.5px] text-[#111827] tabular-nums focus:border-[#059669] focus:outline-none"
-      >
-        {TIME_OPTIONS.map((t) => (
-          <option key={`tr-s-${t.value}`} value={t.value}>
-            {t.label}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="End time"
+      />
+      <ClockTimePicker
+        ariaLabel="End time"
         value={parts.end}
-        onChange={(e) =>
-          onChange(`${formatHHMM12(parts.start)} – ${formatHHMM12(e.target.value)}`)
+        compact
+        onChange={(hhmm) =>
+          onChange(`${formatHHMM12(parts.start)} – ${formatHHMM12(hhmm)}`)
         }
-        className="rounded border border-[#E5E7EB] bg-white px-2 py-1 text-[11.5px] text-[#111827] tabular-nums focus:border-[#059669] focus:outline-none"
-      >
-        {TIME_OPTIONS.map((t) => (
-          <option key={`tr-e-${t.value}`} value={t.value}>
-            {t.label}
-          </option>
-        ))}
-      </select>
+      />
     </div>
   );
 }
@@ -277,20 +230,11 @@ export function SingleTimeDropdown({
 }: SingleTimeDropdownProps) {
   const normalized = to24h(value) ?? '09:00';
   return (
-    <select
-      aria-label={ariaLabel}
+    <ClockTimePicker
+      ariaLabel={ariaLabel}
       value={normalized}
-      onChange={(e) => onChange(e.target.value)}
-      className={
-        className ||
-        'rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-[13px] text-[#0F172A] tabular-nums focus:border-[#059669] focus:outline-none'
-      }
-    >
-      {TIME_OPTIONS.map((t) => (
-        <option key={`st-${t.value}`} value={t.value}>
-          {t.label}
-        </option>
-      ))}
-    </select>
+      onChange={onChange}
+      className={className}
+    />
   );
 }

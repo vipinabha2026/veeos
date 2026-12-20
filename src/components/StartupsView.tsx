@@ -1,34 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { useCadence } from '../context/CadenceContext';
 import {
-  ENERGY_LEVELS,
   PILLARS,
-  PROJECT_STATUSES,
-  formatEnergyLabel,
   formatMoney,
   formatPillarLabel,
-  type EnergyLevel,
   type Pillar,
   type Project,
-  type ProjectStatus,
 } from '../types/cadence';
-import { TrashIcon } from './Icons';
-import {
-  DEFAULT_DATE_RANGE,
-  isAnyDateInRange,
-  type DateRangeFilterValue,
-} from '../utils/dateFilter';
-import { DateRangeFilter } from './DateRangeFilter';
-import { formatTimeRangeText12h } from '../utils/timeFormat';
-import {
-  getBoardStatusStyle,
-  getProjectStatusStyle,
-  getTaskBoardColumnId,
-  resolveBoardStatuses,
-} from '../utils/statusStyles';
-import { BrandLogo } from './BrandLogo';
 import { Modal } from './Modal';
-import { OfficeProjectsWorkspace } from './OfficeProjectsWorkspace';
+import { ProjectsWorkspace } from './ProjectsWorkspace';
 import { ScheduleSlotPicker } from './ScheduleSlotPicker';
 import { selectProjectsForZone } from '../utils/zoneFirewall';
 
@@ -40,24 +20,13 @@ const STAGES: NonNullable<Project['stage']>[] = [
   'Parked',
 ];
 
-export function StartupsView({
-  onOpenProjectSettings,
-}: {
-  onOpenProjectSettings?: () => void;
-} = {}) {
+export function StartupsView(
+  _props: { onOpenProjectSettings?: () => void } = {}
+) {
   const {
     state,
     addProject,
-    updateProjectStatus,
-    deleteProject,
-    updateStartupFields,
     addStartupMetric,
-    updateStartupMetric,
-    deleteStartupMetric,
-    addTask,
-    updateTask,
-    toggleTask,
-    deleteTask,
     resolveWebhookAlert,
   } = useCadence();
 
@@ -99,84 +68,16 @@ export function StartupsView({
     setAddStartupModal(true);
   };
 
-  const boardColumns = useMemo(() => resolveBoardStatuses(state), [state]);
-  const defaultActiveBoardId =
-    boardColumns.find((c) => c.kind === 'active')?.id ??
-    boardColumns[0]?.id ??
-    'Actionable';
-
   const [metricLabel, setMetricLabel] = useState('');
   const [metricValue, setMetricValue] = useState('');
   const [metricTarget, setMetricTarget] = useState('');
 
-  const [vTaskTitle, setVTaskTitle] = useState('');
-  const [vTaskAssignee, setVTaskAssignee] = useState('Me');
-  const [vTaskPriority, setVTaskPriority] = useState('Medium');
-  const [vTaskBoardStatus, setVTaskBoardStatus] = useState<string>(
-    defaultActiveBoardId
-  );
-  const effectiveVTaskBoardStatus = boardColumns.some(
-    (c) => c.id === vTaskBoardStatus
-  )
-    ? vTaskBoardStatus
-    : defaultActiveBoardId;
-  const [vTaskEnergy, setVTaskEnergy] = useState<EnergyLevel>('Medium Ops');
-  const [vTaskMinutes, setVTaskMinutes] = useState(30);
   const [projectsTab, setProjectsTab] = useState<'overview' | 'board' | 'alerts'>('overview');
-  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
-  const [dragOverColId, setDragOverColId] = useState<string | null>(null);
-  const [taskDateFilter, setTaskDateFilter] =
-    useState<DateRangeFilterValue>(DEFAULT_DATE_RANGE);
 
   const startupIds = useMemo(
     () => new Set(startups.map((s) => s.id)),
     [startups]
   );
-
-  const delegatedBoardColumns = useMemo(() => {
-    const startupTasks = state.tasks.filter(
-      (t) => t.status !== 'Deleted' && startupIds.has(t.projectId)
-    );
-    return boardColumns.map((col) => ({
-      ...col,
-      items: startupTasks.filter(
-        (t) => getTaskBoardColumnId(t, boardColumns) === col.id
-      ),
-    }));
-  }, [state.tasks, startupIds, boardColumns]);
-
-  const selectedStartupTasks = useMemo(
-    () =>
-      selectedStartup
-        ? state.tasks.filter(
-            (t) =>
-              t.projectId === selectedStartup.id &&
-              t.status !== 'Deleted' &&
-              isAnyDateInRange([t.createdAt, t.completedAt], taskDateFilter)
-          )
-        : [],
-    [state.tasks, selectedStartup, taskDateFilter]
-  );
-
-  const handleAddVentureTask = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedStartup || !vTaskTitle.trim()) return;
-    const pickedCol = boardColumns.find(
-      (c) => c.id === effectiveVTaskBoardStatus
-    );
-    addTask({
-      title: vTaskTitle,
-      projectId: selectedStartup.id,
-      energy: vTaskEnergy,
-      priority: vTaskPriority,
-      durationMinutes: vTaskMinutes,
-      assignee: vTaskAssignee.trim() || 'Me',
-      delegationStatus:
-        pickedCol?.kind === 'waiting' ? 'Waiting On' : 'Actionable',
-      boardStatus: effectiveVTaskBoardStatus,
-    });
-    setVTaskTitle('');
-  };
 
   const handleAddProject = (e: React.FormEvent) => {
     e.preventDefault();
@@ -273,56 +174,80 @@ export function StartupsView({
         </div>
       )}
 
-      {/* Clean Sub-Tabs to Keep Projects Calm & Uncluttered */}
+      {/* Clean Underline Sub-Tabs (Matches Projects Design System) */}
       {(() => {
         const alertCount = state.webhookAlerts.filter((w) => w.status === 'Alert').length;
-        const waitingCount = state.tasks.filter(
-          (t) => t.status === 'Todo' && startupIds.has(t.projectId) && t.delegationStatus === 'Waiting On'
+        const totalProjectTasks = state.tasks.filter(
+          (t) => t.status !== 'Deleted' && startupIds.has(t.projectId)
         ).length;
         return (
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[#E5E7E0] bg-white p-1 text-[12px] font-medium">
+          <div className="flex flex-wrap items-center gap-6 border-b border-[#E5E7EB]">
             <button
               type="button"
               onClick={() => setProjectsTab('overview')}
-              className={`rounded-full px-4 py-1.5 transition-colors ${
+              className={`relative inline-flex items-center gap-2 pb-2.5 text-[13px] font-semibold transition-colors ${
                 effectiveTab === 'overview'
-                  ? 'bg-[#18191B] text-white'
-                  : 'text-[#6C6E68] hover:text-[#18191B]'
+                  ? 'text-[#0F172A]'
+                  : 'text-[#64748B] hover:text-[#0F172A]'
               }`}
             >
-              Projects &amp; Tasks ({startups.length})
+              <span>Projects &amp; Tasks</span>
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10.5px] font-semibold tabular-nums ${
+                  effectiveTab === 'overview'
+                    ? 'bg-[#334155] text-white'
+                    : 'bg-[#F1F5F9] text-[#475569]'
+                }`}
+              >
+                {startups.length}
+              </span>
+              {effectiveTab === 'overview' && (
+                <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#4F46E5]" />
+              )}
             </button>
+
             <button
               type="button"
               onClick={() => setProjectsTab('board')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 transition-colors ${
+              className={`relative inline-flex items-center gap-2 pb-2.5 text-[13px] font-semibold transition-colors ${
                 effectiveTab === 'board'
-                  ? 'bg-[#18191B] text-white'
-                  : 'text-[#6C6E68] hover:text-[#18191B]'
+                  ? 'text-[#0F172A]'
+                  : 'text-[#64748B] hover:text-[#0F172A]'
               }`}
             >
               <span>{isWorkZone ? 'Task Board' : 'Team Board'}</span>
-              {waitingCount > 0 && (
-                <span className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
-                  effectiveTab === 'board' ? 'bg-white/20 text-white' : 'bg-[#F3F4EE] text-[#18191B]'
-                }`}>
-                  {waitingCount}
+              {totalProjectTasks > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.2 text-[10.5px] font-semibold tabular-nums ${
+                    effectiveTab === 'board'
+                      ? 'bg-[#EEF2FF] text-[#4338CA]'
+                      : 'bg-[#F1F5F9] text-[#475569]'
+                  }`}
+                >
+                  {totalProjectTasks}
                 </span>
               )}
+              {effectiveTab === 'board' && (
+                <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#4F46E5]" />
+              )}
             </button>
+
             {!isWorkZone && (
               <button
                 type="button"
                 onClick={() => setProjectsTab('alerts')}
-                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 transition-colors ${
+                className={`relative inline-flex items-center gap-1.5 pb-2.5 text-[13px] font-semibold transition-colors ${
                   effectiveTab === 'alerts'
-                    ? 'bg-[#18191B] text-white'
-                    : 'text-[#6C6E68] hover:text-[#18191B]'
+                    ? 'text-[#0F172A]'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
                 <span>Alerts</span>
                 {alertCount > 0 && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#E11D48]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#94A3B8]" />
+                )}
+                {effectiveTab === 'alerts' && (
+                  <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#4F46E5]" />
                 )}
               </button>
             )}
@@ -330,558 +255,16 @@ export function StartupsView({
         );
       })()}
 
-      {effectiveTab === 'overview' && isWorkZone && (
-        <OfficeProjectsWorkspace
+      {(effectiveTab === 'overview' || effectiveTab === 'board') && (
+        <ProjectsWorkspace
+          mode={effectiveTab === 'board' ? 'board' : 'overview'}
+          isWorkZone={isWorkZone}
           startups={startups}
           selectedStartup={selectedStartup}
           onSelectProject={setSelectedStartupId}
           onOpenAddProject={openAddProjectModal}
-          onOpenProjectSettings={onOpenProjectSettings}
+          onOpenAddGoal={() => setAddMetricModal(true)}
         />
-      )}
-
-      {effectiveTab === 'overview' && !isWorkZone && (
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Project Selector */}
-        <div className="space-y-2.5 lg:col-span-4">
-          <div className="flex items-center justify-between gap-2 px-1">
-            <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[#8C8E87]">
-              {isWorkZone ? 'Office Projects' : 'Side Projects'} ({startups.length})
-            </h2>
-            {startups.length > 0 && (
-              <select
-                aria-label="Quick select project"
-                value={selectedStartup?.id ?? ''}
-                onChange={(e) => setSelectedStartupId(e.target.value)}
-                className="max-w-[160px] rounded-full border border-[#E5E7E0] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#18191B]"
-              >
-                {startups.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.name}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-          {startups.length === 0 ? (
-            <div className="rounded-[20px] border border-dashed border-[#E5E7E0] bg-white p-6 text-center">
-              <p className="text-[12.5px] text-[#6C6E68]">
-                {isWorkZone ? 'No office projects yet.' : 'No ventures or projects yet.'}
-              </p>
-              <button
-                type="button"
-                onClick={openAddProjectModal}
-                className="mt-3 rounded-full bg-[#18191B] px-4 py-1.5 text-[12px] font-medium text-white"
-              >
-                {isWorkZone ? '+ Add Office Project' : '+ Add Startup / Project'}
-              </button>
-            </div>
-          ) : (
-            startups.map((st) => {
-            const isSelected = selectedStartup?.id === st.id;
-            const openTaskCount = state.tasks.filter(
-              (t) => t.projectId === st.id && t.status === 'Todo'
-            ).length;
-            const stStyle = getProjectStatusStyle(st.status);
-            return (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => setSelectedStartupId(st.id)}
-                className={`w-full rounded-[20px] border p-4 text-left transition-all ${
-                  isSelected
-                    ? 'border-[#18191B] bg-white shadow-[0_1px_2px_rgba(24,25,27,0.06)]'
-                    : 'border-[#E5E7E0] bg-white/80 hover:bg-white'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <BrandLogo name={st.name} kind="project" size="sm" />
-                    <span className="truncate text-[13.5px] font-semibold text-[#18191B]">
-                      {st.name}
-                    </span>
-                  </div>
-                  <span
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${stStyle.pillClass}`}
-                  >
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: stStyle.dotColor }}
-                    />
-                    {st.status}
-                  </span>
-                </div>
-                {isWorkZone ? (
-                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px] text-[#6C6E68] tabular-nums">
-                    <span className="truncate">
-                      {formatTimeRangeText12h(st.slot)}
-                    </span>
-                    <span className="shrink-0 font-medium text-[#18191B]">
-                      {openTaskCount} open
-                    </span>
-                  </div>
-                ) : (
-                  <div className="mt-1.5 flex items-center justify-between text-[12px] text-[#6C6E68] tabular-nums">
-                    <span>Stage: {st.stage ?? 'MVP'}</span>
-                    <span className="font-medium text-[#18191B]">
-                      Income {formatMoney(st.monthlyRevenue ?? 0, state.currency)}
-                    </span>
-                  </div>
-                )}
-              </button>
-            );
-          })
-          )}
-        </div>
-
-        {/* Selected Startup / Office Project Details */}
-        {selectedStartup && (
-          <div className="space-y-5 rounded-[20px] border border-[#E5E7E0] bg-white p-6 lg:col-span-8">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EAECE5] pb-4">
-              <div className="flex items-center gap-3">
-                <BrandLogo name={selectedStartup.name} kind="project" size="md" />
-                <div>
-                  <h2 className="text-lg font-semibold text-[#18191B]">
-                    {selectedStartup.name}
-                  </h2>
-                  <p className="mt-0.5 text-[12.5px] text-[#6C6E68]">
-                    {isWorkZone ? 'Schedule:' : 'Focus Time:'}{' '}
-                    {formatTimeRangeText12h(selectedStartup.slot)}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {!isWorkZone && (
-                  <select
-                    aria-label="Startup stage"
-                    value={selectedStartup.stage ?? 'MVP'}
-                    onChange={(e) =>
-                      updateStartupFields(selectedStartup.id, {
-                        stage: e.target.value as Project['stage'],
-                      })
-                    }
-                    className="rounded-full border border-[#E5E7E0] bg-[#FAFBF8] px-3 py-1 text-[12px] font-medium text-[#18191B]"
-                  >
-                    {STAGES.map((s) => (
-                      <option key={s} value={s}>
-                        Stage: {s}
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                <select
-                  aria-label="Project status"
-                  value={selectedStartup.status}
-                  onChange={(e) =>
-                    updateProjectStatus(
-                      selectedStartup.id,
-                      e.target.value as ProjectStatus
-                    )
-                  }
-                  className={`rounded-full px-3 py-1 text-[12px] font-semibold transition-colors ${getProjectStatusStyle(selectedStartup.status).selectClass}`}
-                >
-                  {PROJECT_STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const remaining = startups.filter(
-                      (s) => s.id !== selectedStartup.id
-                    );
-                    deleteProject(selectedStartup.id);
-                    setSelectedStartupId(remaining[0]?.id ?? '');
-                  }}
-                  aria-label={`Delete project ${selectedStartup.name}`}
-                  title="Delete project"
-                  className="inline-flex items-center gap-1 rounded-full border border-[#E5E7E0] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#6C6E68] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                >
-                  <TrashIcon className="h-3.5 w-3.5" />
-                  <span>Delete</span>
-                </button>
-              </div>
-            </div>
-
-            {!isWorkZone && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3.5">
-                  <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#6C6E68]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
-                    Monthly Income
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={selectedStartup.monthlyRevenue ?? 0}
-                    onChange={(e) =>
-                      updateStartupFields(selectedStartup.id, {
-                        monthlyRevenue: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="mt-1 w-full bg-transparent text-[16px] font-semibold text-[#18191B] tabular-nums focus:outline-none"
-                  />
-                </div>
-
-                <div className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3.5">
-                  <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#6C6E68]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#E11D48]" />
-                    Monthly Expenses
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={selectedStartup.monthlyBurn ?? 0}
-                    onChange={(e) =>
-                      updateStartupFields(selectedStartup.id, {
-                        monthlyBurn: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="mt-1 w-full bg-transparent text-[16px] font-semibold text-[#18191B] tabular-nums focus:outline-none"
-                  />
-                </div>
-
-                <div className="rounded-2xl border border-[#EAECE5] bg-[#FAFBF8] p-3.5">
-                  <label className="block text-[11px] font-medium text-[#6C6E68]">
-                    Net Profit
-                  </label>
-                  <div className="mt-1 text-[16px] font-semibold text-[#15803D] tabular-nums">
-                    {formatMoney(
-                      (selectedStartup.monthlyRevenue ?? 0) -
-                        (selectedStartup.monthlyBurn ?? 0),
-                      state.currency
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-[11.5px] font-medium text-[#64748B]">
-                  {isWorkZone ? 'Work Schedule / Slot' : 'Schedule / Focus Time'}
-                </label>
-                <ScheduleSlotPicker
-                  value={selectedStartup.slot}
-                  defaultWork={isWorkZone}
-                  compact
-                  onChange={(nextSlot) =>
-                    updateStartupFields(selectedStartup.id, {
-                      slot: nextSlot,
-                    })
-                  }
-                />
-              </div>
-              <div>
-                <label className="block text-[11.5px] font-medium text-[#64748B]">
-                  Next Milestone
-                </label>
-                <input
-                  type="text"
-                  value={selectedStartup.nextMilestone}
-                  onChange={(e) =>
-                    updateStartupFields(selectedStartup.id, {
-                      nextMilestone: e.target.value,
-                    })
-                  }
-                  className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[13px] text-[#0F172A] focus:border-[#0D9488] focus:bg-white focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Custom Metrics Section (Side Projects only — hidden for Office Work Projects) */}
-            {!isWorkZone && (
-            <div className="space-y-3 border-t border-[#F1F5F9] pt-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-[13.5px] font-semibold text-[#0F172A]">
-                    Goals &amp; Numbers for {selectedStartup.name}
-                  </h3>
-                  <p className="text-[11.5px] text-[#64748B]">
-                    Track any goal (signups, visitors, sales, or active clients)
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAddMetricModal(true)}
-                  className="rounded-lg border border-[#99F6E4] bg-[#F0FDFA] px-3 py-1.5 text-[12px] font-medium text-[#115E59] hover:bg-[#CCFBF1]"
-                >
-                  + Add Goal
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                {(selectedStartup.metrics ?? []).map((m) => (
-                  <div
-                    key={m.id}
-                    className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[11.5px] font-medium text-[#475569]">
-                        {m.label}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          deleteStartupMetric(selectedStartup.id, m.id)
-                        }
-                        className="text-[10.5px] text-[#94A3B8] hover:text-red-600"
-                      >
-                        Del
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      value={m.value}
-                      onChange={(e) =>
-                        updateStartupMetric(selectedStartup.id, m.id, {
-                          value: e.target.value,
-                        })
-                      }
-                      className="mt-1 w-full bg-transparent text-lg font-semibold text-[#0F172A] tabular-nums focus:outline-none"
-                    />
-                    {m.target && (
-                      <div className="mt-0.5 text-[11px] text-[#64748B] tabular-nums">
-                        Target: {m.target}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-            )}
-
-            {/* Team Delegation & Tasks for Selected Project */}
-            <div className="space-y-3 border-t border-[#F1F5F9] pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-[13.5px] font-semibold text-[#0F172A]">
-                    Project Tasks &amp; Team Assignments
-                  </h3>
-                  <p className="text-[11.5px] text-[#64748B]">
-                    Assign tasks to yourself or a teammate as Next Steps or Waiting.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <DateRangeFilter
-                    value={taskDateFilter}
-                    onChange={setTaskDateFilter}
-                    variant="popover"
-                    align="right"
-                    label="Date"
-                  />
-                  <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-[#475569] tabular-nums">
-                    {selectedStartupTasks.filter((t) => t.status === 'Todo').length}{' '}
-                    open
-                  </span>
-                </div>
-              </div>
-
-              <form
-                onSubmit={handleAddVentureTask}
-                className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#FAFAF9] p-2.5"
-              >
-                <input
-                  type="text"
-                  value={vTaskTitle}
-                  onChange={(e) => setVTaskTitle(e.target.value)}
-                  placeholder={`Add task for ${selectedStartup.name}...`}
-                  className="min-w-[180px] flex-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[12px]"
-                />
-                <select
-                  aria-label="Team Member Assignee"
-                  value={vTaskAssignee}
-                  onChange={(e) => setVTaskAssignee(e.target.value)}
-                  className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1.5 text-[12px]"
-                >
-                  {state.teamMembers.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Priority level"
-                  value={vTaskPriority}
-                  onChange={(e) => setVTaskPriority(e.target.value)}
-                  className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1.5 text-[12px]"
-                >
-                  {state.priorityLevels.map((pr) => (
-                    <option key={pr} value={pr}>
-                      {pr}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Task status"
-                  value={effectiveVTaskBoardStatus}
-                  onChange={(e) => setVTaskBoardStatus(e.target.value)}
-                  className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1.5 text-[12px]"
-                >
-                  {boardColumns
-                    .filter((c) => c.kind !== 'done')
-                    .map((col) => (
-                      <option key={col.id} value={col.id}>
-                        {col.label}
-                      </option>
-                    ))}
-                </select>
-                <select
-                  aria-label="Effort level"
-                  value={vTaskEnergy}
-                  onChange={(e) =>
-                    setVTaskEnergy(e.target.value as EnergyLevel)
-                  }
-                  className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1.5 text-[12px]"
-                >
-                  {ENERGY_LEVELS.map((lvl) => (
-                    <option key={lvl} value={lvl}>
-                      {formatEnergyLabel(lvl)}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  min={5}
-                  step={5}
-                  aria-label="Duration minutes"
-                  value={vTaskMinutes}
-                  onChange={(e) =>
-                    setVTaskMinutes(Math.max(5, Number(e.target.value) || 15))
-                  }
-                  className="w-16 rounded-md border border-[#E2E8F0] bg-white px-2 py-1.5 text-[12px] tabular-nums"
-                />
-                <button
-                  type="submit"
-                  disabled={!vTaskTitle.trim()}
-                  className="rounded-md bg-[#0D9488] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#0F766E] disabled:opacity-40"
-                >
-                  + Add
-                </button>
-              </form>
-
-              {selectedStartupTasks.length > 0 && (
-                <ul className="divide-y divide-[#F1F5F9] rounded-lg border border-[#E2E8F0]">
-                  {selectedStartupTasks.map((task) => {
-                    const isDone = task.status === 'Completed';
-                    const assignee = task.assignee ?? 'Me';
-                    const colId = getTaskBoardColumnId(task, boardColumns);
-                    const activeCol =
-                      boardColumns.find((c) => c.id === colId) ??
-                      boardColumns[0];
-                    const colStyle = getBoardStatusStyle(
-                      activeCol?.color ?? 'slate'
-                    );
-                    return (
-                      <li
-                        key={task.id}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-[12.5px]"
-                      >
-                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                          <button
-                            type="button"
-                            role="checkbox"
-                            aria-checked={isDone}
-                            onClick={() => toggleTask(task.id)}
-                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                              isDone
-                                ? 'border-[#059669] bg-[#059669]'
-                                : 'border-[#CBD5E1] bg-white'
-                            }`}
-                          >
-                            {isDone && (
-                              <span className="h-2 w-1 -translate-y-[0.5px] rotate-45 border-r-[1.5px] border-b-[1.5px] border-white" />
-                            )}
-                          </button>
-                          <span
-                            className={`truncate font-medium ${
-                              isDone
-                                ? 'text-[#94A3B8] line-through'
-                                : 'text-[#0F172A]'
-                            }`}
-                          >
-                            {task.title}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <select
-                            aria-label={`Priority for ${task.title}`}
-                            value={task.priority ?? 'Medium'}
-                            onChange={(e) =>
-                              updateTask(task.id, {
-                                priority: e.target.value,
-                              })
-                            }
-                            className="rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11.5px] font-medium text-[#334155]"
-                          >
-                            {state.priorityLevels.map((pr) => (
-                              <option key={pr} value={pr}>
-                                {pr}
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            aria-label={`Assignee for ${task.title}`}
-                            value={assignee}
-                            onChange={(e) =>
-                              updateTask(task.id, {
-                                assignee: e.target.value,
-                              })
-                            }
-                            className="rounded border border-[#E2E8F0] bg-[#FAFAF9] px-2 py-0.5 text-[11.5px] font-medium text-[#334155]"
-                          >
-                            {!state.teamMembers.includes(assignee) && (
-                              <option value={assignee}>{assignee}</option>
-                            )}
-                            {state.teamMembers.map((m) => (
-                              <option key={m} value={m}>
-                                {m}
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            aria-label={`Board status for ${task.title}`}
-                            value={colId}
-                            onChange={(e) =>
-                              updateTask(task.id, {
-                                boardStatus: e.target.value,
-                              })
-                            }
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${colStyle.pillClass}`}
-                          >
-                            {boardColumns.map((col) => (
-                              <option key={col.id} value={col.id}>
-                                {col.label}
-                              </option>
-                            ))}
-                          </select>
-                          <span className="text-[11px] text-[#64748B] tabular-nums">
-                            {task.durationMinutes}m
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => deleteTask(task.id)}
-                            aria-label={`Delete task ${task.title}`}
-                            className="rounded p-1 text-[#94A3B8] hover:bg-red-50 hover:text-red-600"
-                          >
-                            <TrashIcon className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
       )}
 
       {/* Connected Alerts Tab (Side Projects only) */}
@@ -933,161 +316,6 @@ export function StartupsView({
               )}
             </div>
           ))}
-        </div>
-      </section>
-      )}
-
-      {/* Team Delegation Board Tab */}
-      {effectiveTab === 'board' && (
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-[14.5px] font-semibold tracking-[-0.01em] text-[#18191B]">
-                Shared Team Task Board
-              </h2>
-              <p className="text-[12px] text-[#6C6E68]">
-                {isWorkZone
-                  ? 'Synced directly with Waiting tasks on Home across all office projects.'
-                  : 'Synced directly with Waiting tasks on Home across all projects.'}
-              </p>
-            </div>
-        </div>
-
-        <div
-          className={`grid grid-cols-1 gap-4 ${
-            delegatedBoardColumns.length <= 3
-              ? 'md:grid-cols-3'
-              : delegatedBoardColumns.length === 4
-                ? 'md:grid-cols-2 xl:grid-cols-4'
-                : 'md:grid-cols-2 xl:grid-cols-3'
-          }`}
-        >
-          {delegatedBoardColumns.map((col) => {
-            const colStyle = getBoardStatusStyle(col.color);
-            const doneColId =
-              boardColumns.find((c) => c.kind === 'done')?.id ?? 'Completed';
-            const isDropTarget = dragOverColId === col.id;
-            return (
-            <div
-              key={col.id}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                if (dragOverColId !== col.id) setDragOverColId(col.id);
-              }}
-              onDragLeave={() => {
-                if (dragOverColId === col.id) setDragOverColId(null);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                const droppedId =
-                  e.dataTransfer.getData('text/plain') || draggingTaskId;
-                setDragOverColId(null);
-                setDraggingTaskId(null);
-                if (droppedId) {
-                  updateTask(droppedId, { boardStatus: col.id });
-                }
-              }}
-              className={`rounded-[20px] border bg-white p-4 transition-all ${colStyle.columnBorder} ${
-                isDropTarget ? 'ring-2 ring-[#4F46E5]/40 bg-[#F8FAFC]' : ''
-              }`}
-            >
-              <div
-                className={`-mx-1 -mt-1 mb-3 flex items-center justify-between rounded-xl px-2.5 py-2 ${colStyle.columnTint}`}
-              >
-                <span className={`inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-wider ${colStyle.headerText}`}>
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: colStyle.dotColor }}
-                  />
-                  {col.label}
-                </span>
-                <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${colStyle.countBadge}`}>
-                  {col.items.length}
-                </span>
-              </div>
-              <div className="space-y-2.5">
-                {col.items.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-[#D1D5DB] py-6 text-center text-[12px] text-[#9CA3AF]">
-                    No items in {col.label}
-                  </div>
-                ) : (
-                  col.items.map((task) => {
-                    const venture = startups.find(
-                      (s) => s.id === task.projectId
-                    );
-                    return (
-                      <div
-                        key={task.id}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData('text/plain', task.id);
-                          e.dataTransfer.effectAllowed = 'move';
-                          setDraggingTaskId(task.id);
-                        }}
-                        onDragEnd={() => {
-                          setDraggingTaskId(null);
-                          setDragOverColId(null);
-                        }}
-                        className={`cursor-grab rounded-xl border border-[#E5E7EB] bg-white p-3 transition-all hover:border-[#CBD5E1] hover:shadow-xs active:cursor-grabbing ${
-                          draggingTaskId === task.id ? 'opacity-50' : ''
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[11px] font-medium text-[#0D9488]">
-                            {venture?.name ?? (isWorkZone ? 'Office Project' : 'Project')}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            {task.priority && (
-                              <span className="rounded bg-[#F8FAFC] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
-                                {task.priority}
-                              </span>
-                            )}
-                            <span className="text-[11px] text-[#6B7280] tabular-nums">
-                              {task.durationMinutes}m
-                            </span>
-                          </div>
-                        </div>
-                        <div className="mt-1 text-[13px] font-semibold text-[#111827]">
-                          {task.title}
-                        </div>
-                        <div className="mt-2 flex items-center justify-between gap-2">
-                          <span className="text-[11.5px] text-[#6B7280]">
-                            <strong className="font-medium text-[#111827]">
-                              {task.assignee ?? 'Me'}
-                            </strong>{' '}
-                            · {formatEnergyLabel(task.energy)}
-                          </span>
-                          {col.kind !== 'done' ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateTask(task.id, {
-                                  boardStatus: doneColId,
-                                })
-                              }
-                              className="shrink-0 rounded-md bg-[#059669] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#047857]"
-                            >
-                              Done
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => toggleTask(task.id)}
-                              className="shrink-0 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#6B7280] hover:text-[#111827]"
-                            >
-                              Reopen
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          );
-          })}
         </div>
       </section>
       )}

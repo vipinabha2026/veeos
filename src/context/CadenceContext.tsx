@@ -12,6 +12,7 @@ import type {
 import { supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 import { pushTaskToGoogleTasks } from '../utils/googleTasksSync';
+import { playTaskCompleteSound } from '../utils/soundEffects';
 import type { EncryptedVaultPayload } from '../utils/cryptoVault';
 import {
   deleteEventFromGoogleCalendar,
@@ -256,6 +257,8 @@ interface CadenceContextValue {
         | 'projectTag'
         | 'dueDate'
         | 'snoozeCount'
+        | 'lastSnoozedAt'
+        | 'starredForWeek'
         | 'priority'
         | 'durationMinutes'
         | 'actualMinutes'
@@ -411,6 +414,8 @@ interface CadenceContextValue {
     title: string;
     type: 'hard-lock' | 'sprint-slot';
     assignedProjectId?: string;
+    isProtected?: boolean;
+    daySubset?: string;
   }) => void;
   deleteScheduleBlock: (blockId: string) => void;
   // Finance & Investments
@@ -1219,6 +1224,10 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   const hydratedUserIdRef = useRef<string | null>(null);
   const skipNextCloudSaveRef = useRef<boolean>(false);
   const syncFilesAfterHydrateRef = useRef<(() => Promise<unknown>) | null>(null);
+  const lastDeletedNoteIdsRef = useRef<Set<string>>(new Set());
+  const pendingCloudSaveRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const lastRemoteSyncAtRef = useRef<string | null>(null);
   const latestStateRef = useRef<CadenceState>(state);
   latestStateRef.current = state;
   const [activeSpaceId, setActiveSpaceId] = useState<string>(() => {
@@ -1309,7 +1318,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!lastDeleted) return;
-    const timer = window.setTimeout(() => setLastDeleted(null), 4000);
+    const timer = window.setTimeout(() => setLastDeleted(null), 5000);
     return () => window.clearTimeout(timer);
   }, [lastDeleted]);
 
@@ -1386,6 +1395,33 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
             }
           }
           const cloudGcal = merged.googleCalendarConfig;
+          // Merge notes by updatedAt so newer local edits/new notes are NEVER wiped by an older cloud row
+          const localNotes = latestStateRef.current.notes ?? [];
+          const mergedNoteMap = new Map<string, CadenceNote>();
+          for (const rn of merged.notes ?? []) {
+            if (lastDeletedNoteIdsRef.current.has(rn.id)) continue;
+            mergedNoteMap.set(rn.id, rn);
+          }
+          for (const ln of localNotes) {
+            if (lastDeletedNoteIdsRef.current.has(ln.id)) continue;
+            const existing = mergedNoteMap.get(ln.id);
+            if (!existing) {
+              mergedNoteMap.set(ln.id, ln);
+            } else {
+              const lTs = Date.parse(ln.updatedAt || ln.createdAt || '') || 0;
+              const rTs = Date.parse(existing.updatedAt || existing.createdAt || '') || 0;
+              if (lTs > rTs) {
+                mergedNoteMap.set(ln.id, ln);
+              }
+            }
+          }
+          const reconciledNotes = Array.from(mergedNoteMap.values());
+          const hasLocalNewerNotes =
+            reconciledNotes.length !== (merged.notes ?? []).length ||
+            reconciledNotes.some((n) => {
+              const r = (merged.notes ?? []).find((x) => x.id === n.id);
+              return !r || n.updatedAt !== r.updatedAt;
+            });
           const mergedGcal = cloudGcal
             ? {
                 ...cloudGcal,
@@ -1425,14 +1461,16 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
               .catch(() => {});
           }
 
-          skipNextCloudSaveRef.current = true;
+          skipNextCloudSaveRef.current = !hasLocalNewerNotes;
           setState({
             ...merged,
+            notes: reconciledNotes,
             geminiApiKey: resolvedGeminiKey,
             googleCalendarConfig: mergedGcal,
           });
           hydratedUserIdRef.current = user.id;
-          setCloudSyncStatus('synced');
+          lastRemoteSyncAtRef.current = data.updated_at ?? new Date().toISOString();
+          setCloudSyncStatus(hasLocalNewerNotes ? 'syncing' : 'synced');
           setLastCloudSyncAt(data.updated_at ?? new Date().toISOString());
           window.setTimeout(() => {
             if (!cancelled) void syncFilesAfterHydrateRef.current?.();
@@ -1470,7 +1508,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user]);
 
-  // Debounced save to Supabase whenever state changes while signed in (includes API keys & Drive config)
+  // Fast realtime debounced save to Supabase + immediate flush on tab hide/close
   useEffect(() => {
     if (!supabase || !user) return;
     if (hydratedUserIdRef.current !== user.id) return;
@@ -1480,31 +1518,136 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     }
 
     const client = supabase;
+    pendingCloudSaveRef.current = true;
     setCloudSyncStatus('syncing');
-    const timer = window.setTimeout(async () => {
+
+    const flushSave = async () => {
+      if (!pendingCloudSaveRef.current) return;
+      pendingCloudSaveRef.current = false;
       try {
-        const { error } = await client
+        const { data: savedRow, error } = await client
           .from('user_states')
           .upsert(
-            { user_id: user.id, state },
+            { user_id: user.id, state: latestStateRef.current },
             { onConflict: 'user_id' }
-          );
+          )
+          .select('updated_at')
+          .maybeSingle();
         if (error) {
           setCloudSyncStatus('error');
           setCloudSyncError(error.message);
         } else {
+          if (savedRow?.updated_at) {
+            lastRemoteSyncAtRef.current = String(savedRow.updated_at);
+          }
           setCloudSyncStatus('synced');
           setCloudSyncError(null);
-          setLastCloudSyncAt(new Date().toISOString());
+          setLastCloudSyncAt(
+            savedRow?.updated_at
+              ? String(savedRow.updated_at)
+              : new Date().toISOString()
+          );
         }
       } catch (err) {
         setCloudSyncStatus('error');
         setCloudSyncError(err instanceof Error ? err.message : 'Cloud sync failed');
       }
-    }, 1200);
+    };
 
-    return () => window.clearTimeout(timer);
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void flushSave();
+    }, 400);
+
+    const onVisibilityOrPageHide = (e: Event) => {
+      if (e.type === 'pagehide' || document.visibilityState === 'hidden') {
+        if (saveTimerRef.current !== null) {
+          window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+        void flushSave();
+      }
+    };
+    window.addEventListener('pagehide', onVisibilityOrPageHide);
+    document.addEventListener('visibilitychange', onVisibilityOrPageHide);
+
+    return () => {
+      window.removeEventListener('pagehide', onVisibilityOrPageHide);
+      document.removeEventListener('visibilitychange', onVisibilityOrPageHide);
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
   }, [state, user]);
+
+  // Supabase Realtime subscription: live cross-device sync for Notes & workspace state
+  useEffect(() => {
+    if (!supabase || !user) return;
+    const client = supabase;
+    const channel = client
+      .channel(`veeos-user-state-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'user_states',
+          filter: `user_id=eq.${user.id}`,
+        },
+        (payload) => {
+          const row = payload.new as
+            | { state?: Partial<CadenceState>; updated_at?: string }
+            | undefined;
+          if (!row?.state || typeof row.state !== 'object') return;
+          const remoteRowTs = row.updated_at ? Date.parse(row.updated_at) || 0 : 0;
+          const lastSyncTs = lastRemoteSyncAtRef.current
+            ? Date.parse(lastRemoteSyncAtRef.current) || 0
+            : 0;
+          if (remoteRowTs && lastSyncTs && remoteRowTs <= lastSyncTs) {
+            return;
+          }
+          if (pendingCloudSaveRef.current) return;
+          const incoming = mergeWithSeed(row.state);
+          const localNotes = latestStateRef.current.notes ?? [];
+          const noteMap = new Map<string, CadenceNote>();
+          for (const rn of incoming.notes ?? []) {
+            if (lastDeletedNoteIdsRef.current.has(rn.id)) continue;
+            noteMap.set(rn.id, rn);
+          }
+          for (const ln of localNotes) {
+            if (lastDeletedNoteIdsRef.current.has(ln.id)) continue;
+            const lTs = Date.parse(ln.updatedAt || ln.createdAt || '') || 0;
+            const remoteMatch = noteMap.get(ln.id);
+            if (!remoteMatch) {
+              // Keep brand-new local notes created after the incoming remote snapshot
+              if (remoteRowTs && lTs > remoteRowTs) {
+                noteMap.set(ln.id, ln);
+              }
+              continue;
+            }
+            const rTs = Date.parse(remoteMatch.updatedAt || remoteMatch.createdAt || '') || 0;
+            if (lTs > rTs) noteMap.set(ln.id, ln);
+          }
+          lastRemoteSyncAtRef.current = row.updated_at ?? new Date().toISOString();
+          skipNextCloudSaveRef.current = true;
+          setState((prev) => ({
+            ...prev,
+            notes: Array.from(noteMap.values()),
+          }));
+          setLastCloudSyncAt(lastRemoteSyncAtRef.current);
+          setCloudSyncStatus('synced');
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [user]);
 
   const setActiveZone = (zone: Zone) => {
     setState((prev) => ({
@@ -2051,6 +2194,22 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateTask: CadenceContextValue['updateTask'] = (taskId, patch) => {
+    const prevSnapshotState = latestStateRef.current;
+    const prevTask = prevSnapshotState.tasks.find((t) => t.id === taskId);
+    if (prevTask && prevTask.status !== 'Completed') {
+      const colsNow =
+        prevSnapshotState.boardStatuses &&
+        prevSnapshotState.boardStatuses.length > 0
+          ? prevSnapshotState.boardStatuses
+          : DEFAULT_BOARD_STATUSES;
+      const markedDoneByStatus = patch.status === 'Completed';
+      const markedDoneByCol =
+        patch.boardStatus !== undefined &&
+        colsNow.find((c) => c.id === patch.boardStatus)?.kind === 'done';
+      if (markedDoneByStatus || markedDoneByCol) {
+        playTaskCompleteSound();
+      }
+    }
     setState((prev) => {
       const cols =
         prev.boardStatuses && prev.boardStatuses.length > 0
@@ -2379,6 +2538,10 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleTask = (taskId: string) => {
+    const prevTarget = latestStateRef.current.tasks.find((t) => t.id === taskId);
+    if (prevTarget && prevTarget.status === 'Todo') {
+      playTaskCompleteSound();
+    }
     const completedAt = new Date().toISOString();
     const todayIso = completedAt.slice(0, 10);
     setState((prev) => {
@@ -2632,10 +2795,20 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteBrainDump = (itemId: string) => {
+    const removed = latestStateRef.current.brainDump.find((b) => b.id === itemId);
     setState((prev) => ({
       ...prev,
       brainDump: prev.brainDump.filter((b) => b.id !== itemId),
     }));
+    if (removed) {
+      registerUndo(`Archived "${removed.text}"`, () =>
+        setState((prev) =>
+          prev.brainDump.some((b) => b.id === removed.id)
+            ? prev
+            : { ...prev, brainDump: [removed, ...prev.brainDump] }
+        )
+      );
+    }
   };
 
   const addProject: CadenceContextValue['addProject'] = ({
@@ -3152,6 +3325,8 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
           title: input.title.trim(),
           type: input.type,
           assignedProjectId: input.assignedProjectId,
+          ...(input.isProtected ? { isProtected: true } : {}),
+          ...(input.daySubset?.trim() ? { daySubset: input.daySubset.trim() } : {}),
         },
       ],
     }));
@@ -5371,18 +5546,68 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   const saveAndSyncFile: CadenceContextValue['saveAndSyncFile'] = async (
     record
   ) => {
+    const DRIVE_LARGE_FILE_THRESHOLD_BYTES = 100 * 1024; // 100 KB
     const optimized = await optimizeFileRecord(record);
     await saveVaultFile(optimized).catch(() => {});
 
+    const isLargeFile =
+      (optimized.sizeBytes || 0) > DRIVE_LARGE_FILE_THRESHOLD_BYTES ||
+      optimized.dataUrl.length > 136_000;
+    const autoSyncEnabled = state.googleCalendarConfig?.driveAutoSync !== false;
+
+    // Large files (> 100 KB) go straight to linked Google Drive to keep Supabase fast & lean
+    if (isLargeFile && googleAccessToken && autoSyncEnabled) {
+      try {
+        const uploaded = await uploadFileToDrive({
+          accessToken: googleAccessToken,
+          fileName: optimized.fileName,
+          mimeType: optimized.fileType || 'application/octet-stream',
+          dataUrl: optimized.dataUrl,
+          folderId: state.googleCalendarConfig?.driveFolderId,
+        });
+        if (
+          uploaded.folderId &&
+          uploaded.folderId !== state.googleCalendarConfig?.driveFolderId
+        ) {
+          updateGoogleCalendarConfig({ driveFolderId: uploaded.folderId });
+        }
+        return {
+          driveFileId: uploaded.driveFileId,
+          driveWebViewLink: uploaded.driveWebViewLink,
+          cloudSynced: false,
+          inlineDataUrl: undefined,
+          sizeBytes: optimized.sizeBytes,
+          fileType: optimized.fileType,
+        };
+      } catch (err) {
+        const errMsg =
+          err instanceof Error ? err.message : 'Google Drive upload failed';
+        if (/(invalid credentials|401|insufficient|unauthorized|scope)/i.test(errMsg)) {
+          setGoogleAccessToken(null);
+        }
+        const fallbackRes = await uploadFileToSupabaseCloud(user?.id, optimized);
+        return {
+          driveError: errMsg,
+          cloudSynced: fallbackRes.cloudSynced,
+          inlineDataUrl: fallbackRes.inlineDataUrl,
+          sizeBytes: optimized.sizeBytes,
+          fileType: optimized.fileType,
+        };
+      }
+    }
+
+    // Small files (<= 100 KB) sync directly to Supabase; fallback if Drive isn't linked
     const cloudRes = await uploadFileToSupabaseCloud(user?.id, optimized);
 
-    const autoSyncEnabled = state.googleCalendarConfig?.driveAutoSync !== false;
     if (!googleAccessToken || !autoSyncEnabled) {
       return {
         cloudSynced: cloudRes.cloudSynced,
         inlineDataUrl: cloudRes.inlineDataUrl,
         sizeBytes: optimized.sizeBytes,
         fileType: optimized.fileType,
+        ...(isLargeFile
+          ? { driveError: 'Connect Google Drive to store files over 100 KB on Drive' }
+          : {}),
       };
     }
 
@@ -5404,7 +5629,6 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         driveFileId: uploaded.driveFileId,
         driveWebViewLink: uploaded.driveWebViewLink,
         cloudSynced: cloudRes.cloudSynced,
-        // Avoid duplicating large payload inline once safely stored in Drive
         inlineDataUrl: cloudRes.cloudSynced ? undefined : cloudRes.inlineDataUrl,
         sizeBytes: optimized.sizeBytes,
         fileType: optimized.fileType,
@@ -6239,18 +6463,20 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteNote = (id: string) => {
+    lastDeletedNoteIdsRef.current.add(id);
     const removed = state.notes.find((n) => n.id === id);
     setState((prev) => ({
       ...prev,
       notes: prev.notes.filter((n) => n.id !== id),
     }));
     if (removed) {
-      registerUndo(`Deleted note "${removed.title || 'Untitled'}"`, () =>
+      registerUndo(`Deleted note "${removed.title || 'Untitled'}"`, () => {
+        lastDeletedNoteIdsRef.current.delete(id);
         setState((prev) => ({
           ...prev,
           notes: [removed, ...prev.notes],
-        }))
-      );
+        }));
+      });
     }
   };
 

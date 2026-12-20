@@ -185,6 +185,8 @@ export interface ScheduleBlock {
   title: string;
   type: 'hard-lock' | 'sprint-slot';
   assignedProjectId?: string;
+  isProtected?: boolean;
+  daySubset?: string;
 }
 
 export interface Transaction {

@@ -84,9 +84,9 @@ export function Modal({
       aria-labelledby="cadence-modal-title"
     >
       <div
-        className={`w-full ${maxWidthClass} overflow-hidden rounded-[24px] border border-[#E5E7E0] bg-[#FAFBF8] shadow-2xl`}
+        className={`w-full ${maxWidthClass} rounded-[24px] border border-[#E5E7E0] bg-[#FAFBF8] shadow-2xl`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-[#E5E7E0] bg-white px-6 py-4">
+        <div className="flex items-start justify-between gap-4 rounded-t-[24px] border-b border-[#E5E7E0] bg-white px-6 py-4">
           <div>
             <h2
               id="cadence-modal-title"

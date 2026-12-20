@@ -1,551 +1,759 @@
-import { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RiArrowLeftLine, RiArrowRightLine, RiCheckLine, RiHistoryLine } from 'react-icons/ri';
+import { useAuth } from '../context/AuthContext';
 import { useCadence } from '../context/CadenceContext';
+import type { Task, ViewId, Zone } from '../types/cadence';
+import { enrichScheduleBlock } from '../utils/weeklyPlan';
 import {
-  ENERGY_LEVELS,
-  PILLAR_COLORS,
-  PROJECT_STATUSES,
-  formatEnergyLabel,
-  formatMoney,
-  formatPillarLabel,
-  type EnergyLevel,
-  type ProjectStatus,
-  type ViewId,
-} from '../types/cadence';
+  buildFocusBlocksSnapshot,
+  computeWeeklyReviewMetrics,
+  fetchWeeklyReviewsFromSupabase,
+  formatCaptureTimestamp,
+  getWeekBounds,
+  loadDraftFromStorage,
+  loadLocalArchive,
+  saveDraftToStorage,
+  saveLocalArchiveRecord,
+  toReviewZone,
+  upsertWeeklyReviewToSupabase,
+  type ReviewOutcomeItem,
+  type ReviewZoneKey,
+  type WeeklyReviewDraft,
+  type WeeklyReviewRecord,
+} from '../utils/weeklyReview';
 import {
   selectBrainDumpForZone,
+  selectNotesForZone,
   selectProjectsForZone,
-  selectTasksForZone,
+  zoneToDefaultNoteScope,
 } from '../utils/zoneFirewall';
-import { formatTimeRangeText12h } from '../utils/timeFormat';
+import { PastReviewsDrawer } from './weekly-review/PastReviewsDrawer';
+import {
+  ReviewStepClearInbox,
+  type ReviewInboxItem,
+  type ReviewInboxTarget,
+} from './weekly-review/ReviewStepClearInbox';
+import { ReviewStepPlanNextWeek } from './weekly-review/ReviewStepPlanNextWeek';
+import { ReviewStepProgress } from './weekly-review/ReviewStepProgress';
+import { ReviewStepReflectLock } from './weekly-review/ReviewStepReflectLock';
+import { ReviewStepper } from './weekly-review/ReviewStepper';
+import { WeekAtAGlanceSidebar } from './weekly-review/WeekAtAGlanceSidebar';
+import { WeeklyReviewHeader } from './weekly-review/WeeklyReviewHeader';
 
 interface WeeklyResetViewProps {
-  onFinish: (targetView: ViewId) => void;
+  onFinish?: (targetView: ViewId) => void;
 }
 
-const STEPS = [
-  {
-    number: 1,
-    title: 'Sort Quick Notes',
-    subtitle:
-      'Move any saved commute notes into an Active project or clear them out.',
-  },
-  {
-    number: 2,
-    title: 'Check Active Projects',
-    subtitle:
-      'Review your Active projects and pause any you are not working on next week.',
-  },
-  {
-    number: 3,
-    title: "Pick Next Week's Focus Tasks",
-    subtitle:
-      'Pin up to 3 Deep Focus tasks for Sunday and 4–5 quick tasks for weekday evenings.',
-  },
-  {
-    number: 4,
-    title: 'Confirm Weekly Time Blocks',
-    subtitle:
-      'Check which Active project goes into each focus block before returning Home.',
-  },
-];
+function mergeArchiveRecords(
+  cloud: WeeklyReviewRecord[],
+  local: WeeklyReviewRecord[]
+): WeeklyReviewRecord[] {
+  const map = new Map<string, WeeklyReviewRecord>();
+  for (const r of local) {
+    map.set(`${r.zone}-${r.week_start}`, r);
+  }
+  for (const r of cloud) {
+    const key = `${r.zone}-${r.week_start}`;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, r);
+    } else {
+      const cTs = Date.parse(r.updated_at || r.completed_at || '') || 0;
+      const lTs = Date.parse(existing.updated_at || existing.completed_at || '') || 0;
+      if (cTs >= lTs || (r.status === 'completed' && existing.status !== 'completed')) {
+        map.set(key, r);
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    b.week_start.localeCompare(a.week_start)
+  );
+}
 
-export function WeeklyResetView({ onFinish }: WeeklyResetViewProps) {
+function WeeklyReviewWorkspace({
+  effectiveZone,
+  reviewZone,
+  weekBounds,
+  userId,
+  archiveRecords,
+  archiveLoading,
+  archiveError,
+  onArchiveUpdated,
+  onOpenPastReviews,
+}: {
+  effectiveZone: Zone;
+  reviewZone: ReviewZoneKey;
+  weekBounds: ReturnType<typeof getWeekBounds>;
+  userId?: string | null;
+  archiveRecords: WeeklyReviewRecord[];
+  archiveLoading: boolean;
+  archiveError: string | null;
+  onArchiveUpdated: (next: WeeklyReviewRecord) => void;
+  onOpenPastReviews: () => void;
+}) {
   const {
     state,
+    addNote,
+    updateNote,
+    toggleNoteArchive,
     assignBrainDumpToTask,
     deleteBrainDump,
-    updateProjectStatus,
-    toggleStarTask,
+    addTask,
+    updateTask,
+    deleteTask,
     updateScheduleBlock,
     completeReset,
   } = useCadence();
 
-  const isPartner = state.partnerMode;
-  const [step, setStep] = useState(1);
-
-  // Per-brain-dump-item draft selections
-  const [drafts, setDrafts] = useState<
-    Record<string, { projectId: string; energy: EnergyLevel; minutes: number }>
-  >({});
-
-  const visibleProjects = useMemo(
+  const existingThisWeek = useMemo(
     () =>
-      selectProjectsForZone(state.projects, state.activeZone, isPartner),
-    [state.projects, state.activeZone, isPartner]
+      archiveRecords.find(
+        (r) => r.zone === reviewZone && r.week_start === weekBounds.weekStart
+      ) ?? null,
+    [archiveRecords, reviewZone, weekBounds.weekStart]
   );
 
-  const zoneBrainDump = useMemo(
-    () => selectBrainDumpForZone(state.brainDump, state.activeZone, isPartner),
-    [state.brainDump, state.activeZone, isPartner]
+  const [draft, setDraft] = useState<WeeklyReviewDraft>(() =>
+    loadDraftFromStorage(reviewZone, weekBounds.weekStart)
+  );
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [draftCloudError, setDraftCloudError] = useState<string | null>(null);
+  const [completionToast, setCompletionToast] = useState<string | null>(null);
+
+  const draftTimerRef = useRef<number | null>(null);
+  const skipFirstDraftSaveRef = useRef(true);
+
+  const isCompleted = existingThisWeek?.status === 'completed';
+
+  const zoneProjects = useMemo(
+    () =>
+      selectProjectsForZone(state.projects, effectiveZone, state.partnerMode),
+    [state.projects, effectiveZone, state.partnerMode]
   );
 
   const activeProjects = useMemo(
-    () => visibleProjects.filter((p) => p.status === 'Active'),
-    [visibleProjects]
+    () => zoneProjects.filter((p) => p.status === 'Active'),
+    [zoneProjects]
   );
 
-  const activeProjectMap = useMemo(
-    () => new Map(activeProjects.map((p) => [p.id, p])),
-    [activeProjects]
+  const projectMap = useMemo(
+    () => new Map(state.projects.map((p) => [p.id, p])),
+    [state.projects]
   );
 
-  const activeFocusCount = useMemo(
+  const projectNameMap = useMemo(
+    () => new Map(state.projects.map((p) => [p.id, p.name])),
+    [state.projects]
+  );
+
+  // Move / Outcome targets: Projects (Work/Projects) or Personal Spaces (Personal)
+  const targets = useMemo<ReviewInboxTarget[]>(() => {
+    if (effectiveZone === 'Personal') {
+      const enabledSpaces = (state.spaces ?? [])
+        .filter((s) => s.enabled)
+        .map((s) => ({ id: s.id, name: s.name }));
+      if (enabledSpaces.length > 0) return enabledSpaces;
+    }
+    return activeProjects.map((p) => ({ id: p.id, name: p.name }));
+  }, [effectiveZone, state.spaces, activeProjects]);
+
+  // Step 1: Unsorted Quick Notes / Commute Captures for the active zone
+  const inboxItems = useMemo<ReviewInboxItem[]>(() => {
+    const bdItems: ReviewInboxItem[] = selectBrainDumpForZone(
+      state.brainDump,
+      effectiveZone,
+      state.partnerMode
+    ).map((bd) => ({
+      id: bd.id,
+      sourceKind: 'brainDump',
+      text: bd.text,
+      subtitle: formatCaptureTimestamp(bd.createdAt),
+      createdAt: bd.createdAt,
+    }));
+
+    const unfiledNotes: ReviewInboxItem[] = selectNotesForZone(
+      state.notes,
+      effectiveZone,
+      state.partnerMode
+    )
+      .filter(
+        (n) =>
+          !n.archived &&
+          !n.projectTag &&
+          /^(inbox|quick notes?|commute)$/i.test((n.folder ?? '').trim())
+      )
+      .map((n) => ({
+        id: n.id,
+        sourceKind: 'note',
+        text: n.title.trim() || n.content.trim().slice(0, 90) || 'Untitled Quick Note',
+        subtitle: `Quick Note · ${formatCaptureTimestamp(n.updatedAt || n.createdAt).replace(/^Commute Note · /, '')}`,
+        createdAt: n.updatedAt || n.createdAt,
+      }));
+
+    return [...bdItems, ...unfiledNotes];
+  }, [state.brainDump, state.notes, effectiveZone, state.partnerMode]);
+
+  // Step 2: Live Metrics, Pulse & Stale Tasks
+  const metrics = useMemo(
     () =>
-      activeProjects.filter((p) => p.pillar !== 'Core Job & Ops').length,
-    [activeProjects]
-  );
-
-  const activeTodoTasks = useMemo(
-    () =>
-      selectTasksForZone(
-        state.tasks,
-        state.projects,
-        state.activeZone,
-        isPartner
-      ).filter((t) => t.status === 'Todo' && activeProjectMap.has(t.projectId)),
-    [state.tasks, state.projects, state.activeZone, isPartner, activeProjectMap]
-  );
-
-  const starredHighBuildCount = useMemo(
-    () =>
-      activeTodoTasks.filter(
-        (t) => t.starredForWeek && t.energy === 'High Build'
-      ).length,
-    [activeTodoTasks]
-  );
-
-  const starredWeekdayCount = useMemo(
-    () =>
-      activeTodoTasks.filter(
-        (t) =>
-          t.starredForWeek &&
-          (t.energy === 'Low Admin' || t.energy === 'Medium Ops')
-      ).length,
-    [activeTodoTasks]
-  );
-
-  const sprintSlots = useMemo(
-    () =>
-      state.scheduleBlocks.filter((b) => {
-        if (b.type !== 'sprint-slot') return false;
-        if (!isPartner) return true;
-        return !b.title.toLowerCase().includes('startup') && !b.title.toLowerCase().includes('deep build');
+      computeWeeklyReviewMetrics({
+        state,
+        effectiveZone,
+        zoneProjects,
+        weekStart: weekBounds.weekStart,
+        weekEnd: weekBounds.weekEnd,
+        prevWeekStart: weekBounds.prevWeekStart,
+        prevWeekEnd: weekBounds.prevWeekEnd,
       }),
-    [state.scheduleBlocks, isPartner]
+    [state, effectiveZone, zoneProjects, weekBounds]
   );
 
-  const emergencyReserve = state.reserveGoals.find((r) => r.key === 'emergency');
-  const executedSiCount = state.standingInstructions.filter(
-    (s) => s.executedThisMonth
-  ).length;
-
-  const getDraft = (id: string) => {
-    return (
-      drafts[id] ?? {
-        projectId: activeProjects[0]?.id ?? state.projects[0]?.id ?? '',
-        energy: 'Low Admin' as EnergyLevel,
-        minutes: 30,
-      }
+  // Step 3: Weekly Plan Sync (Focus blocks for Work/Projects, Protected blocks for Personal)
+  const sidebarBlocks = useMemo(() => {
+    const enriched = state.scheduleBlocks.map((b) =>
+      enrichScheduleBlock(b, projectMap, effectiveZone)
     );
-  };
+    if (effectiveZone === 'Personal') {
+      return enriched.filter((item) => item.kind === 'protected' && !item.isOtherZoneSlot);
+    }
+    return enriched.filter((item) => item.kind === 'focus' && !item.isOtherZoneSlot);
+  }, [state.scheduleBlocks, projectMap, effectiveZone]);
 
-  const setDraft = (
-    id: string,
-    patch: Partial<{ projectId: string; energy: EnergyLevel; minutes: number }>
-  ) => {
-    setDrafts((prev) => ({
+  // Persist draft immediately to localStorage + debounced (1.5s) to Supabase (if not completed)
+  useEffect(() => {
+    saveDraftToStorage(reviewZone, weekBounds.weekStart, draft);
+    if (skipFirstDraftSaveRef.current) {
+      skipFirstDraftSaveRef.current = false;
+      return;
+    }
+    if (!userId || isCompleted) return;
+
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+    }
+    draftTimerRef.current = window.setTimeout(() => {
+      draftTimerRef.current = null;
+      setSavingDraft(true);
+      void upsertWeeklyReviewToSupabase(userId, {
+        zone: reviewZone,
+        week_start: weekBounds.weekStart,
+        week_end: weekBounds.weekEnd,
+        status: 'draft',
+        notes_sorted_count: draft.notesSortedCount,
+        tasks_completed_count: metrics.tasksCompletedCount,
+        tasks_completed_delta: metrics.tasksCompletedDelta,
+        focus_minutes_logged: metrics.focusMinutesLogged,
+        stale_tasks_triaged_count: draft.staleTriagedCount,
+        pulse_snapshot: metrics.pulseItems,
+        top_outcomes: draft.topOutcomes,
+        focus_blocks_snapshot: buildFocusBlocksSnapshot(sidebarBlocks),
+        biggest_win: draft.biggestWin,
+        what_slowed_down: draft.whatSlowedDown,
+        next_week_tweak: draft.nextWeekTweak,
+        week_energy: draft.weekEnergy,
+        completed_at: null,
+      }).then((res) => {
+        setSavingDraft(false);
+        setDraftCloudError(res.error);
+        if (res.record) onArchiveUpdated(res.record);
+      });
+    }, 1500);
+
+    return () => {
+      if (draftTimerRef.current !== null) {
+        window.clearTimeout(draftTimerRef.current);
+      }
+    };
+  }, [
+    draft,
+    reviewZone,
+    weekBounds.weekStart,
+    weekBounds.weekEnd,
+    userId,
+    isCompleted,
+    metrics.tasksCompletedCount,
+    metrics.tasksCompletedDelta,
+    metrics.focusMinutesLogged,
+    metrics.pulseItems,
+    sidebarBlocks,
+    onArchiveUpdated,
+  ]);
+
+  const updateDraft = useCallback(
+    (updater: (prev: WeeklyReviewDraft) => WeeklyReviewDraft) => {
+      setDraft((prev) => ({
+        ...updater(prev),
+        updatedAt: new Date().toISOString(),
+      }));
+    },
+    []
+  );
+
+  const goToStep = useCallback(
+    (nextStep: number) => {
+      const clamped = Math.min(4, Math.max(1, nextStep));
+      updateDraft((prev) => ({
+        ...prev,
+        step: clamped,
+        visitedSteps: prev.visitedSteps.includes(clamped)
+          ? prev.visitedSteps
+          : [...prev.visitedSteps, clamped],
+      }));
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [updateDraft]
+  );
+
+  // Step 1 handlers
+  const handleMoveToTarget = (item: ReviewInboxItem, targetId: string) => {
+    const target = targets.find((t) => t.id === targetId);
+    if (!target) return;
+    if (item.sourceKind === 'brainDump') {
+      addNote({
+        title: item.text,
+        content: `Sorted from Weekly Review (${effectiveZone}).`,
+        scope: zoneToDefaultNoteScope(effectiveZone),
+        zone: effectiveZone,
+        projectTag: target.name,
+        folder: target.name,
+        tags: ['weekly-review'],
+      });
+      deleteBrainDump(item.id);
+    } else {
+      updateNote(item.id, { projectTag: target.name, folder: target.name });
+    }
+    updateDraft((prev) => ({
       ...prev,
-      [id]: { ...getDraft(id), ...patch },
+      notesSortedCount: prev.notesSortedCount + 1,
     }));
   };
 
-  const currentMeta = STEPS[step - 1];
-
-  const handleFinish = () => {
-    completeReset();
-    onFinish('dashboard');
+  const handleConvertToTask = (item: ReviewInboxItem) => {
+    const fallbackProjectId =
+      activeProjects[0]?.id ?? zoneProjects[0]?.id ?? state.projects[0]?.id ?? '';
+    if (!fallbackProjectId) return;
+    if (item.sourceKind === 'brainDump') {
+      assignBrainDumpToTask(item.id, fallbackProjectId, 'Low Admin', 30);
+    } else {
+      addTask({
+        title: item.text,
+        projectId: fallbackProjectId,
+        zone: effectiveZone,
+        energy: 'Low Admin',
+        durationMinutes: 30,
+      });
+      toggleNoteArchive(item.id);
+    }
+    updateDraft((prev) => ({
+      ...prev,
+      notesSortedCount: prev.notesSortedCount + 1,
+    }));
   };
 
+  const handleArchiveInboxItem = (item: ReviewInboxItem) => {
+    if (item.sourceKind === 'brainDump') {
+      deleteBrainDump(item.id);
+    } else {
+      toggleNoteArchive(item.id);
+    }
+    updateDraft((prev) => ({
+      ...prev,
+      notesSortedCount: prev.notesSortedCount + 1,
+    }));
+  };
+
+  // Step 2 handlers
+  const handleTriageNextWeek = (task: Task) => {
+    updateTask(task.id, {
+      lastSnoozedAt: new Date().toISOString(),
+      starredForWeek: true,
+    });
+    updateDraft((prev) => ({
+      ...prev,
+      staleTriagedCount: prev.staleTriagedCount + 1,
+    }));
+  };
+
+  const handleTriageBacklog = (task: Task) => {
+    updateTask(task.id, {
+      status: 'Parked',
+      starredForWeek: false,
+    });
+    updateDraft((prev) => ({
+      ...prev,
+      staleTriagedCount: prev.staleTriagedCount + 1,
+    }));
+  };
+
+  const handleTriageDrop = (task: Task) => {
+    deleteTask(task.id);
+    updateDraft((prev) => ({
+      ...prev,
+      staleTriagedCount: prev.staleTriagedCount + 1,
+    }));
+  };
+
+  // Step 3 handlers
+  const handleChangeOutcome = (
+    idx: number,
+    patch: Partial<Pick<ReviewOutcomeItem, 'text' | 'target_id' | 'target_name'>>
+  ) => {
+    updateDraft((prev) => {
+      const next = [...prev.topOutcomes];
+      next[idx] = { ...next[idx], ...patch };
+      return { ...prev, topOutcomes: next };
+    });
+  };
+
+  const handleReassignBlockProject = (blockId: string, projectId: string) => {
+    updateScheduleBlock(blockId, { assignedProjectId: projectId || undefined });
+  };
+
+  // Step 4 completion snapshot
+  const handleCompleteReview = useCallback(async () => {
+    setCompleting(true);
+    setDraftCloudError(null);
+    const nowIso = new Date().toISOString();
+
+    const payload: Omit<WeeklyReviewRecord, 'id' | 'created_at' | 'updated_at'> = {
+      user_id: userId ?? undefined,
+      zone: reviewZone,
+      week_start: weekBounds.weekStart,
+      week_end: weekBounds.weekEnd,
+      status: 'completed',
+      notes_sorted_count: draft.notesSortedCount,
+      tasks_completed_count: metrics.tasksCompletedCount,
+      tasks_completed_delta: metrics.tasksCompletedDelta,
+      focus_minutes_logged: metrics.focusMinutesLogged,
+      stale_tasks_triaged_count: draft.staleTriagedCount,
+      pulse_snapshot: metrics.pulseItems,
+      top_outcomes: draft.topOutcomes,
+      focus_blocks_snapshot: buildFocusBlocksSnapshot(sidebarBlocks),
+      biggest_win: draft.biggestWin,
+      what_slowed_down: draft.whatSlowedDown,
+      next_week_tweak: draft.nextWeekTweak,
+      week_energy: draft.weekEnergy,
+      completed_at: nowIso,
+    };
+
+    const localRecord: WeeklyReviewRecord = {
+      ...payload,
+      id: existingThisWeek?.id ?? `wr-${reviewZone}-${weekBounds.weekStart}`,
+      created_at: existingThisWeek?.created_at ?? nowIso,
+      updated_at: nowIso,
+    };
+
+    // Always save locally immediately so zero snapshots are ever lost
+    saveLocalArchiveRecord(localRecord);
+    onArchiveUpdated(localRecord);
+    completeReset();
+
+    if (userId) {
+      const res = await upsertWeeklyReviewToSupabase(userId, payload);
+      if (res.record) {
+        saveLocalArchiveRecord(res.record);
+        onArchiveUpdated(res.record);
+      } else if (res.error) {
+        setDraftCloudError(res.error);
+      }
+    }
+
+    setCompleting(false);
+    setCompletionToast(
+      userId
+        ? 'Weekly Review locked & saved to Supabase Past Reviews'
+        : 'Weekly Review locked & saved locally to Past Reviews'
+    );
+    window.setTimeout(() => setCompletionToast(null), 5000);
+  }, [
+    userId,
+    reviewZone,
+    weekBounds.weekStart,
+    weekBounds.weekEnd,
+    draft,
+    metrics,
+    sidebarBlocks,
+    existingThisWeek,
+    onArchiveUpdated,
+    completeReset,
+  ]);
+
+  // Keyboard shortcut: Cmd/Ctrl + Enter advances steps (or completes on step 4)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault();
+        if (draft.step < 4) goToStep(draft.step + 1);
+        else void handleCompleteReview();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [draft.step, goToStep, handleCompleteReview]);
+
+  const completedCount = archiveRecords.filter((r) => r.status === 'completed').length;
+
+  const syncBadge = isCompleted
+    ? { label: 'Completed', tone: 'emerald' as const }
+    : savingDraft
+      ? { label: 'Saving draft…', tone: 'indigo' as const }
+      : draftCloudError
+        ? { label: 'Saved locally', tone: 'amber' as const }
+        : userId
+          ? { label: 'Draft auto-saved', tone: 'slate' as const }
+          : { label: 'Local draft', tone: 'slate' as const };
+
+  const hasReflectionInput = Boolean(
+    draft.biggestWin.trim() ||
+      draft.whatSlowedDown.trim() ||
+      draft.nextWeekTweak.trim() ||
+      draft.weekEnergy
+  );
+
   return (
-    <div className="mx-auto max-w-2xl py-2">
-      {/* Step Progress Header */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#6B7280]">
-        <div className="flex items-center gap-2">
-          <span className="font-medium text-[#111827] tabular-nums">
-            Weekly Review · Step {step} of 4
-          </span>
-          {isPartner && (
-            <span className="rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[10.5px] font-medium text-[#92400E]">
-              Partner View · Shared Projects Only
-            </span>
-          )}
+    <div className="min-h-full space-y-5 rounded-2xl bg-[#F8F9FB] p-1 sm:p-2">
+      <WeeklyReviewHeader
+        weekRangeLabel={weekBounds.label}
+        activeZone={effectiveZone}
+        step={draft.step}
+        savedCount={completedCount}
+        syncBadge={syncBadge}
+        onOpenPastReviews={onOpenPastReviews}
+      />
+
+      <ReviewStepper
+        step={draft.step}
+        visitedSteps={draft.visitedSteps}
+        activeZone={effectiveZone}
+        onSelectStep={goToStep}
+      />
+
+      {archiveError && !draftCloudError && (
+        <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-2 text-[12px] text-[#92400E]">
+          Supabase table sync notice: {archiveError}. Run the updated `supabase/schema.sql` once to enable cloud history — local snapshots remain active.
         </div>
-        <div className="flex items-center gap-1.5">
-          {STEPS.map((s) => (
-            <button
-              key={s.number}
-              type="button"
-              onClick={() => setStep(s.number)}
-              aria-label={`Go to step ${s.number}: ${s.title}`}
-              className={`h-1.5 rounded-full transition-all ${
-                s.number === step
-                  ? 'w-6 bg-[#059669]'
-                  : s.number < step
-                    ? 'w-3 bg-[#059669]/40'
-                    : 'w-3 bg-[#E5E7EB]'
-              }`}
-            />
-          ))}
-        </div>
-      </div>
+      )}
 
-      {/* Centered Single-Card Stepper */}
-      <div className="rounded-lg border border-[#E5E7EB] bg-white">
-        <div className="border-b border-[#E5E7EB] px-6 py-5">
-          <h1 className="text-lg font-semibold tracking-tight text-[#111827]">
-            {currentMeta.title}
-          </h1>
-          <p className="mt-1 text-[13px] text-[#6B7280]">
-            {currentMeta.subtitle}
-          </p>
-        </div>
-
-        <div className="px-6 py-5">
-          {/* STEP 1: CLEAR BRAIN DUMP */}
-          {step === 1 && (
-            <div className="space-y-3">
-              {zoneBrainDump.length === 0 ? (
-                <div className="rounded-md border border-[#E5E7EB] bg-[#FAFAFA] px-4 py-8 text-center">
-                  <p className="text-[13px] font-medium text-[#111827]">
-                    Quick Notes are clear
-                  </p>
-                  <p className="mt-1 text-[12px] text-[#6B7280]">
-                    All commute notes for {isPartner ? 'Personal' : state.activeZone} have been sorted. Move to Step 2.
-                  </p>
-                </div>
-              ) : (
-                zoneBrainDump.map((item) => {
-                  const draft = getDraft(item.id);
-                  return (
-                    <div
-                      key={item.id}
-                      className="space-y-2.5 rounded-md border border-[#E5E7EB] bg-[#FAFAFA] p-3.5"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <p className="text-[13.5px] font-medium text-[#111827]">
-                          {item.text}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => deleteBrainDump(item.id)}
-                          className="shrink-0 text-[11.5px] text-[#9CA3AF] hover:text-red-600"
-                        >
-                          Delete
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          aria-label="Assign project"
-                          value={draft.projectId}
-                          onChange={(e) =>
-                            setDraft(item.id, { projectId: e.target.value })
-                          }
-                          className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[12px] text-[#111827]"
-                        >
-                          {visibleProjects.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({p.status})
-                            </option>
-                          ))}
-                        </select>
-
-                        <select
-                          aria-label="Assign energy level"
-                          value={draft.energy}
-                          onChange={(e) => {
-                            const energy = e.target.value as EnergyLevel;
-                            const minutes =
-                              energy === 'Low Admin'
-                                ? 30
-                                : energy === 'Medium Ops'
-                                  ? 45
-                                  : 120;
-                            setDraft(item.id, { energy, minutes });
-                          }}
-                          className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[12px] text-[#111827]"
-                        >
-                          {ENERGY_LEVELS.map((lvl) => (
-                            <option key={lvl} value={lvl}>
-                              {formatEnergyLabel(lvl)}
-                            </option>
-                          ))}
-                        </select>
-
-                        <span className="text-[12px] text-[#6B7280] tabular-nums">
-                          {draft.minutes}m
-                        </span>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            assignBrainDumpToTask(
-                              item.id,
-                              draft.projectId,
-                              draft.energy,
-                              draft.minutes
-                            )
-                          }
-                          className="ml-auto rounded bg-[#059669] px-3 py-1 text-[12px] font-medium text-white hover:bg-[#047857]"
-                        >
-                          Assign to Tasks
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          )}
-
-          {/* STEP 2: AUDIT ACTIVE PROJECTS */}
-          {step === 2 && (
-            <div className="space-y-4">
-              <div
-                className={`flex items-center justify-between rounded-md border px-3.5 py-2.5 text-[12.5px] ${
-                  activeFocusCount > 3
-                    ? 'border-amber-200 bg-amber-50/70 text-amber-900'
-                    : 'border-[#E5E7EB] bg-[#FAFAFA] text-[#111827]'
-                }`}
+      {/* Two-Column Split: 65% Main Card / 35% Sticky Sidebar */}
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,65%)_minmax(0,35%)]">
+        <section className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+          <div className="p-5 sm:p-6">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={`${reviewZone}-step-${draft.step}`}
+                initial={{ opacity: 0, x: 8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -8 }}
+                transition={{ duration: 0.15, ease: 'easeOut' }}
               >
-                <span>
-                  Active Side &amp; Personal Projects (excluding Work):{' '}
-                  <strong className="tabular-nums">
-                    {activeFocusCount} / 3
-                  </strong>
-                </span>
-                {activeFocusCount > 3 && (
-                  <span className="text-[12px]">
-                    Consider pausing one project
-                  </span>
+                {draft.step === 1 && (
+                  <ReviewStepClearInbox
+                    activeZone={effectiveZone}
+                    items={inboxItems}
+                    targets={targets}
+                    onMoveToTarget={handleMoveToTarget}
+                    onConvertToTask={handleConvertToTask}
+                    onArchive={handleArchiveInboxItem}
+                  />
                 )}
-              </div>
 
-              <ul className="divide-y divide-[#E5E7EB] rounded-md border border-[#E5E7EB]">
-                {visibleProjects.map((project) => (
-                  <li
-                    key={project.id}
-                    style={{
-                      borderLeft: `5px solid ${PILLAR_COLORS[project.pillar]}`,
-                    }}
-                    className="flex items-center justify-between gap-3 px-3.5 py-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[13.5px] font-medium text-[#111827]">
-                        {project.name}
-                      </div>
-                      <div className="text-[12px] text-[#6B7280]">
-                        {formatPillarLabel(project.pillar)} · {project.slot}
-                      </div>
-                    </div>
-
-                    <select
-                      aria-label={`Status for ${project.name}`}
-                      value={project.status}
-                      onChange={(e) =>
-                        updateProjectStatus(
-                          project.id,
-                          e.target.value as ProjectStatus
-                        )
-                      }
-                      className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[12px] font-medium text-[#111827]"
-                    >
-                      {PROJECT_STATUSES.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {/* STEP 3: PICK NEXT WEEK'S SPRINT TASKS */}
-          {step === 3 && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap gap-3 text-[12px] tabular-nums">
-                <div
-                  className={`rounded-md border px-3 py-1.5 ${
-                    starredHighBuildCount > 3
-                      ? 'border-amber-200 bg-amber-50/70 text-amber-900'
-                      : 'border-[#E5E7EB] bg-[#FAFAFA] text-[#111827]'
-                  }`}
-                >
-                  Sunday Deep Focus: {starredHighBuildCount} / 3
-                </div>
-                <div
-                  className={`rounded-md border px-3 py-1.5 ${
-                    starredWeekdayCount > 5
-                      ? 'border-amber-200 bg-amber-50/70 text-amber-900'
-                      : 'border-[#E5E7EB] bg-[#FAFAFA] text-[#111827]'
-                  }`}
-                >
-                  Weekday Short Focus: {starredWeekdayCount} / 5
-                </div>
-              </div>
-
-              {activeTodoTasks.length === 0 ? (
-                <p className="py-6 text-center text-[13px] text-[#6B7280]">
-                  No open tasks in Active projects.
-                </p>
-              ) : (
-                <ul className="divide-y divide-[#E5E7EB] rounded-md border border-[#E5E7EB]">
-                  {activeTodoTasks.map((task) => {
-                    const project = activeProjectMap.get(task.projectId);
-                    const starred = Boolean(task.starredForWeek);
-                    return (
-                      <li
-                        key={task.id}
-                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-[#FAFAFA]"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13px] font-medium text-[#111827]">
-                            {task.title}
-                          </div>
-                          <div className="text-[11.5px] text-[#6B7280] tabular-nums">
-                            {project?.name} · {formatEnergyLabel(task.energy)} ·{' '}
-                            {task.durationMinutes}m
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => toggleStarTask(task.id)}
-                          className={`shrink-0 rounded border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                            starred
-                              ? 'border-[#059669] bg-[#059669]/10 text-[#059669]'
-                              : 'border-[#E5E7EB] bg-white text-[#6B7280] hover:text-[#111827]'
-                          }`}
-                        >
-                          {starred ? 'Pinned' : 'Pin'}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {/* STEP 4: CONFIRM WEEKLY CONTAINERS */}
-          {step === 4 && (
-            <div className="space-y-3">
-              {sprintSlots.map((slot) => {
-                const assigned = slot.assignedProjectId
-                  ? activeProjectMap.get(slot.assignedProjectId)
-                  : undefined;
-                const borderColor = assigned
-                  ? PILLAR_COLORS[assigned.pillar]
-                  : '#D1D5DB';
-
-                return (
-                  <div
-                    key={slot.id}
-                    style={{ borderLeft: `5px solid ${borderColor}` }}
-                    className="flex flex-col gap-2 rounded-md border border-[#E5E7EB] bg-[#FAFAFA] p-3.5 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div>
-                      <div className="text-[11.5px] font-medium text-[#6B7280] tabular-nums">
-                        {formatTimeRangeText12h(slot.timeRange)}
-                      </div>
-                      <div className="text-[13.5px] font-medium text-[#111827]">
-                        {slot.title}
-                      </div>
-                    </div>
-
-                    <select
-                      aria-label={`Project for ${slot.title}`}
-                      value={slot.assignedProjectId ?? ''}
-                      onChange={(e) =>
-                        updateScheduleBlock(slot.id, {
-                          assignedProjectId: e.target.value,
-                        })
-                      }
-                      className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[12.5px] font-medium text-[#111827]"
-                    >
-                      <option value="">Unassigned</option>
-                      {activeProjects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              })}
-
-              <div className="rounded-md border border-[#E5E7EB] bg-[#FAFAFA] p-3 text-[12px] tabular-nums">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-[#111827]">
-                    Monthly Finance Check-In Status
-                  </span>
-                  <span className="text-[#059669] font-medium">
-                    Monthly Transfers: {executedSiCount} /{' '}
-                    {state.standingInstructions.length}
-                  </span>
-                </div>
-                {emergencyReserve && (
-                  <div className="mt-1 text-[#6B7280]">
-                    Emergency Fund: {formatMoney(emergencyReserve.currentBalance, state.currency)} /{' '}
-                    {formatMoney(emergencyReserve.targetAmount, state.currency)}
-                    {state.lastMonthlyRitualAt &&
-                      ` · Last Check-In: ${new Date(state.lastMonthlyRitualAt).toLocaleDateString()}`}
-                  </div>
+                {draft.step === 2 && (
+                  <ReviewStepProgress
+                    activeZone={effectiveZone}
+                    metrics={metrics}
+                    projectNameMap={projectNameMap}
+                    onTriageNextWeek={handleTriageNextWeek}
+                    onTriageBacklog={handleTriageBacklog}
+                    onTriageDrop={handleTriageDrop}
+                  />
                 )}
-              </div>
 
-              {state.lastResetAt && (
-                <p className="pt-1 text-[11.5px] text-[#9CA3AF] tabular-nums">
-                  Last completed review:{' '}
-                  {new Date(state.lastResetAt).toLocaleString()}
-                </p>
-              )}
-            </div>
-          )}
-        </div>
+                {draft.step === 3 && (
+                  <ReviewStepPlanNextWeek
+                    activeZone={effectiveZone}
+                    outcomes={draft.topOutcomes}
+                    targets={targets}
+                    activeProjects={activeProjects}
+                    focusBlocks={sidebarBlocks}
+                    onChangeOutcome={handleChangeOutcome}
+                    onReassignBlockProject={handleReassignBlockProject}
+                  />
+                )}
 
-        {/* Footer Stepper Navigation */}
-        <div className="flex items-center justify-between border-t border-[#E5E7EB] bg-[#FAFAFA] px-6 py-3.5">
-          <button
-            type="button"
-            disabled={step === 1}
-            onClick={() => setStep((s) => Math.max(1, s - 1))}
-            className="rounded-md border border-[#E5E7EB] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#374151] transition-colors hover:bg-[#F9FAFB] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Back
-          </button>
+                {draft.step === 4 && (
+                  <ReviewStepReflectLock
+                    biggestWin={draft.biggestWin}
+                    whatSlowedDown={draft.whatSlowedDown}
+                    nextWeekTweak={draft.nextWeekTweak}
+                    weekEnergy={draft.weekEnergy}
+                    saving={completing}
+                    isCompleted={isCompleted}
+                    completedAt={existingThisWeek?.completed_at ?? null}
+                    onChangeField={(field, val) =>
+                      updateDraft((prev) => ({ ...prev, [field]: val }))
+                    }
+                    onComplete={() => void handleCompleteReview()}
+                    onOpenPastReviews={onOpenPastReviews}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
 
-          {step < 4 ? (
+          {/* Step Navigation Footer */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#F1F5F9] bg-[#FCFCFD] px-5 py-3.5 sm:px-6">
             <button
               type="button"
-              onClick={() => setStep((s) => Math.min(4, s + 1))}
-              className="rounded-md bg-[#111827] px-4 py-1.5 text-[12.5px] font-medium text-white transition-colors hover:bg-[#1F2937]"
+              disabled={draft.step === 1}
+              onClick={() => goToStep(draft.step - 1)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-[#475569] transition-colors hover:bg-[#F3F4F6] hover:text-[#18181B] disabled:cursor-not-allowed disabled:opacity-40"
             >
-              Next Step
+              <RiArrowLeftLine className="h-3.5 w-3.5" />
+              Back
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleFinish}
-              className="rounded-md bg-[#059669] px-4 py-1.5 text-[12.5px] font-medium text-white transition-colors hover:bg-[#047857]"
-            >
-              Finish Review
-            </button>
-          )}
-        </div>
+
+            <span className="hidden text-[11px] text-[#94A3B8] sm:inline">
+              Tip: Press <kbd className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">Ctrl</kbd> + <kbd className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">Enter</kbd>{' '}
+              {draft.step < 4 ? 'to advance' : 'to complete & lock'}
+            </span>
+
+            {draft.step < 4 ? (
+              <button
+                type="button"
+                onClick={() => goToStep(draft.step + 1)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-4 py-1.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#27272A]"
+              >
+                Next Step
+                <RiArrowRightLine className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={archiveLoading}
+                onClick={onOpenPastReviews}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-[#18181B] hover:bg-[#F3F4F6]"
+              >
+                <RiHistoryLine className="h-3.5 w-3.5" />
+                Past Reviews
+              </button>
+            )}
+          </div>
+        </section>
+
+        <WeekAtAGlanceSidebar
+          activeZone={effectiveZone}
+          step={draft.step}
+          unsortedNotesCount={inboxItems.length}
+          notesSortedCount={draft.notesSortedCount}
+          staleTasksCount={metrics.staleTasks.length}
+          staleTriagedCount={draft.staleTriagedCount}
+          outcomes={draft.topOutcomes}
+          hasReflectionInput={hasReflectionInput}
+          isCompleted={isCompleted}
+          scheduleBlocks={sidebarBlocks}
+        />
       </div>
+
+      {/* Confirmation Toast on Complete */}
+      <AnimatePresence>
+        {completionToast && (
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            className="fixed bottom-6 right-6 z-40 flex items-center gap-3 rounded-xl border border-[#BBF7D0] bg-[#18181B] px-4 py-3 text-[12.5px] font-medium text-white shadow-xl"
+          >
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#16A34A]">
+              <RiCheckLine className="h-3.5 w-3.5 text-white" />
+            </span>
+            <span>{completionToast}</span>
+            <button
+              type="button"
+              onClick={onOpenPastReviews}
+              className="rounded-lg bg-white/15 px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-white/25"
+            >
+              Past Reviews
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
+  );
+}
+
+export function WeeklyResetView(_props: WeeklyResetViewProps) {
+  const { state } = useCadence();
+  const { user } = useAuth();
+
+  const effectiveZone: Zone = state.partnerMode ? 'Personal' : state.activeZone;
+  const reviewZone = toReviewZone(effectiveZone);
+  const weekBounds = useMemo(() => getWeekBounds(), []);
+
+  const [archiveRecords, setArchiveRecords] = useState<WeeklyReviewRecord[]>(() =>
+    loadLocalArchive()
+  );
+  const [loadedForUserId, setLoadedForUserId] = useState<string | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const archiveLoading = Boolean(user?.id && loadedForUserId !== user.id);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    void fetchWeeklyReviewsFromSupabase(user.id).then((res) => {
+      if (cancelled) return;
+      setLoadedForUserId(user.id);
+      if (res.error) {
+        setArchiveError(res.error);
+      } else {
+        setArchiveError(null);
+        setArchiveRecords((prev) => mergeArchiveRecords(res.records, prev));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const handleArchiveUpdated = useCallback((record: WeeklyReviewRecord) => {
+    setArchiveRecords((prev) => {
+      const idx = prev.findIndex(
+        (r) => r.zone === record.zone && r.week_start === record.week_start
+      );
+      const next = [...prev];
+      if (idx >= 0) next[idx] = record;
+      else next.unshift(record);
+      return next.sort((a, b) => b.week_start.localeCompare(a.week_start));
+    });
+  }, []);
+
+  return (
+    <>
+      <WeeklyReviewWorkspace
+        key={`${reviewZone}-${weekBounds.weekStart}`}
+        effectiveZone={effectiveZone}
+        reviewZone={reviewZone}
+        weekBounds={weekBounds}
+        userId={user?.id ?? null}
+        archiveRecords={archiveRecords}
+        archiveLoading={archiveLoading}
+        archiveError={archiveError}
+        onArchiveUpdated={handleArchiveUpdated}
+        onOpenPastReviews={() => setDrawerOpen(true)}
+      />
+
+      <PastReviewsDrawer
+        open={drawerOpen}
+        reviews={archiveRecords}
+        loading={archiveLoading}
+        error={archiveError}
+        onClose={() => setDrawerOpen(false)}
+      />
+    </>
   );
 }

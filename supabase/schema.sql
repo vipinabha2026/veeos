@@ -107,3 +107,66 @@ create policy "Users can manage own veeos-files objects"
   for all
   using (bucket_id = 'veeos-files' and auth.uid()::text = (storage.foldername(name))[1])
   with check (bucket_id = 'veeos-files' and auth.uid()::text = (storage.foldername(name))[1]);
+
+-- Enable Supabase Realtime on user_states so notes & workspace sync live across all devices
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'user_states'
+  ) then
+    alter publication supabase_realtime add table public.user_states;
+  end if;
+end $$;
+
+-- Permanent 4-Step Weekly Review History & Snapshots (per user & zone)
+create table if not exists public.weekly_reviews (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  zone text not null check (zone in ('work', 'projects', 'personal')),
+  week_start date not null,
+  week_end date not null,
+  status text not null default 'draft' check (status in ('draft', 'completed')),
+
+  -- Step 1 & 2 Frozen Metrics Snapshot
+  notes_sorted_count integer not null default 0,
+  tasks_completed_count integer not null default 0,
+  tasks_completed_delta integer not null default 0,
+  focus_minutes_logged integer not null default 0,
+  stale_tasks_triaged_count integer not null default 0,
+  pulse_snapshot jsonb not null default '[]'::jsonb,
+
+  -- Step 3 Plan Snapshot
+  top_outcomes jsonb not null default '[]'::jsonb,
+  focus_blocks_snapshot jsonb not null default '[]'::jsonb,
+
+  -- Step 4 Reflection Snapshot
+  biggest_win text default '',
+  what_slowed_down text default '',
+  next_week_tweak text default '',
+  week_energy text check (week_energy in ('Low', 'Steady', 'Strong', 'Peak')),
+
+  completed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+
+  unique (user_id, zone, week_start)
+);
+
+drop trigger if exists trg_weekly_reviews_updated_at on public.weekly_reviews;
+create trigger trg_weekly_reviews_updated_at
+before update on public.weekly_reviews
+for each row
+execute function public.set_updated_at();
+
+alter table public.weekly_reviews enable row level security;
+
+drop policy if exists "Users manage their own weekly reviews" on public.weekly_reviews;
+create policy "Users manage their own weekly reviews"
+  on public.weekly_reviews
+  for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);

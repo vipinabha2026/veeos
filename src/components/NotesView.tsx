@@ -492,6 +492,7 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
   const { user } = useAuth();
   const {
     state,
+    cloudSyncStatus,
     addNote,
     updateNote,
     appendNoteContent,
@@ -517,6 +518,8 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const richEditorRef = useRef<HTMLDivElement>(null);
   const skipRichSyncRef = useRef(false);
+  const lastRichNoteIdRef = useRef<string | undefined>(undefined);
+  const lastRichModeRef = useRef<'write' | 'preview' | undefined>(undefined);
   const savedRichRangeRef = useRef<Range | null>(null);
   const audioUploadRef = useRef<HTMLInputElement>(null);
   const imageUploadRef = useRef<HTMLInputElement>(null);
@@ -707,15 +710,33 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
   }, [activeNote?.id]);
 
   useEffect(() => {
-    if (editorMode !== 'preview' || !activeNote) return;
+    if (editorMode !== 'preview' || !activeNote) {
+      lastRichModeRef.current = editorMode;
+      return;
+    }
     const el = richEditorRef.current;
     if (!el) return;
     if (skipRichSyncRef.current) {
       skipRichSyncRef.current = false;
+      lastRichNoteIdRef.current = activeNote.id;
+      lastRichModeRef.current = editorMode;
       return;
     }
-    el.innerHTML = markdownToEditorHtml(activeNote.content);
-  }, [activeNote?.id, activeNote?.content, editorMode, activeNote]);
+    const switchedNoteOrMode =
+      lastRichNoteIdRef.current !== activeNote.id ||
+      lastRichModeRef.current !== editorMode;
+    const isFocused = document.activeElement === el;
+    // Only rewrite innerHTML when switching note/mode, or when an external update
+    // (undo/redo, voice transcript, realtime sync) arrives while not actively typing.
+    if (switchedNoteOrMode || !isFocused) {
+      const nextHtml = markdownToEditorHtml(activeNote.content);
+      if (switchedNoteOrMode || el.innerHTML !== nextHtml) {
+        el.innerHTML = nextHtml;
+      }
+      lastRichNoteIdRef.current = activeNote.id;
+      lastRichModeRef.current = editorMode;
+    }
+  }, [activeNote?.id, activeNote?.content, editorMode]);
 
   const captureRichSelection = () => {
     const el = richEditorRef.current;
@@ -943,6 +964,8 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
       tags: ['Voice'],
     });
     setSmartBucket('all');
+    setSearchQuery('');
+    setNoteDateFilter(DEFAULT_DATE_RANGE);
     setSelectedNoteId(newId);
     activeNoteIdRef.current = newId;
     setEditorMode('write');
@@ -974,6 +997,8 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
       tags: activeTagFilter !== 'All' ? [activeTagFilter] : [],
     });
     setSmartBucket('all');
+    setSearchQuery('');
+    setNoteDateFilter(DEFAULT_DATE_RANGE);
     setSelectedNoteId(newId);
     setEditorMode('write');
     setTemplatesOpen(false);
@@ -1577,6 +1602,7 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                       </button>
                     ))}
                   </div>
+
                 )}
               </div>
 
@@ -1768,6 +1794,7 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                       </button>
                     ))}
                   </div>
+
                 </div>
               )}
 
@@ -2133,6 +2160,45 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                       </button>
                     ))}
                   </div>
+                  <span
+                    title={
+                      cloudSyncStatus === 'synced'
+                        ? 'Saved to Supabase and synced across devices'
+                        : cloudSyncStatus === 'syncing'
+                          ? 'Saving changes in real time...'
+                          : cloudSyncStatus === 'error'
+                            ? 'Cloud sync error — saved locally'
+                            : 'Saved locally (sign in for Supabase realtime sync)'
+                    }
+                    className={`ml-1 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                      cloudSyncStatus === 'synced'
+                        ? 'bg-[#ECFDF5] text-[#059669]'
+                        : cloudSyncStatus === 'syncing'
+                          ? 'bg-[#EEF2FF] text-[#4338CA]'
+                          : cloudSyncStatus === 'error'
+                            ? 'bg-[#FEF2F2] text-[#DC2626]'
+                            : 'bg-[#F1F5F9] text-[#64748B]'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        cloudSyncStatus === 'synced'
+                          ? 'bg-[#10B981]'
+                          : cloudSyncStatus === 'syncing'
+                            ? 'animate-pulse bg-[#4F46E5]'
+                            : cloudSyncStatus === 'error'
+                              ? 'bg-[#EF4444]'
+                              : 'bg-[#94A3B8]'
+                      }`}
+                    />
+                    {cloudSyncStatus === 'synced'
+                      ? 'Synced'
+                      : cloudSyncStatus === 'syncing'
+                        ? 'Saving…'
+                        : cloudSyncStatus === 'error'
+                          ? 'Sync Error'
+                          : 'Local'}
+                  </span>
                 </div>
 
                 <div className="relative flex shrink-0 items-center gap-1">

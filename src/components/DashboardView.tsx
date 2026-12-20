@@ -1387,7 +1387,6 @@ export function DashboardView({
                             aria-checked={isDone}
                             onClick={() => {
                               unlockAudioContext();
-                              if (!isDone) playTaskCompleteSound();
                               toggleTask(task.id);
                             }}
                             className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${

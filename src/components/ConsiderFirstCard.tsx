@@ -10,7 +10,6 @@ import {
 import { formatEnergyRequiredLabel } from '../utils/zoneFirewall';
 import {
   playSnoozeSound,
-  playTaskCompleteSound,
   unlockAudioContext,
 } from '../utils/soundEffects';
 import { formatTime12h, formatTimeRange12h } from '../utils/timeFormat';
@@ -477,7 +476,6 @@ export function ConsiderFirstCard({ onNavigate }: ConsiderFirstCardProps) {
                       type="button"
                       onClick={() => {
                         unlockAudioContext();
-                        playTaskCompleteSound();
                         toggleTask(task.id);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7E0] bg-white px-3 py-1.5 text-[11.5px] font-medium text-[#374151] transition-colors hover:border-[#A7F3D0] hover:bg-[#ECFDF5] hover:text-[#065F46]"
