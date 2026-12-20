@@ -196,8 +196,8 @@ function CadenceShell() {
           onChangeSidebarMode={setSidebarMode}
         />
         <main
-          className={`mx-auto max-w-[1440px] px-4 py-4 sm:px-6 lg:px-6 ${
-            activeSprintTaskId ? 'pb-28' : ''
+          className={`mx-auto max-w-[1440px] px-3 py-3 sm:px-6 lg:px-6 ${
+            activeSprintTaskId ? 'pb-32' : 'pb-24 md:pb-6'
           }`}
         >
           <div className={activeView === 'notes' ? '' : 'rounded-[22px] border border-[#E5E7EB] bg-white/75 p-4 sm:p-6'}>
