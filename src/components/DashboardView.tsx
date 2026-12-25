@@ -38,7 +38,10 @@ import {
   resolveBoardStatuses,
 } from '../utils/statusStyles';
 import { SingleTimeDropdown } from './ScheduleSlotPicker';
-import { isTaskSnoozedRecently } from '../utils/aiIntelligence';
+import {
+  computeProactiveSignals,
+  isTaskSnoozedRecently,
+} from '../utils/aiIntelligence';
 import {
   collectProjectTagsForProjects,
   resolveTaskZone,
@@ -854,6 +857,7 @@ export function DashboardView({
   ).length;
 
   const wealthExpanded = wealthOverride !== null ? wealthOverride : false;
+  const proactiveSignals = useMemo(() => computeProactiveSignals(state), [state]);
 
   return (
     <motion.div
@@ -1099,6 +1103,90 @@ export function DashboardView({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Dedicated Live AI Smart Radar & Reminders Section */}
+      {proactiveSignals.length > 0 && (
+        <section className="rounded-2xl border border-[#E5E7EB] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#4F46E5]" />
+              <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-[#0F172A]">
+                AI Smart Radar &amp; Reminders
+              </h2>
+              <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#4F46E5] tabular-nums">
+                {proactiveSignals.length}
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            {proactiveSignals.map((sig) => (
+              <div
+                key={sig.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  if (sig.focusTarget?.kind === 'task' && sig.focusTarget.id) {
+                    const t = state.tasks.find((x) => x.id === sig.focusTarget?.id);
+                    if (t) {
+                      setDetailTask(t);
+                      return;
+                    }
+                  }
+                  if (sig.focusTarget) {
+                    setCopilotFocusTarget(sig.focusTarget);
+                  }
+                  onNavigate(sig.targetView);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    if (sig.focusTarget) setCopilotFocusTarget(sig.focusTarget);
+                    onNavigate(sig.targetView);
+                  }
+                }}
+                className="group flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[#E5E7EB] bg-[#FAFAFC] px-3 py-2.5 transition-all hover:border-[#C7D2FE] hover:bg-white"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        sig.urgency === 'urgent'
+                          ? 'bg-[#EF4444]'
+                          : sig.urgency === 'soon'
+                            ? 'bg-[#F59E0B]'
+                            : 'bg-[#10B981]'
+                      }`}
+                    />
+                    <span className="truncate text-[12.5px] font-semibold text-[#0F172A] group-hover:text-[#4F46E5]">
+                      {sig.title}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] text-[#64748B]">
+                    {sig.detail}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {sig.completeTaskId && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleTask(sig.completeTaskId!);
+                      }}
+                      className="rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] px-2 py-1 text-[10.5px] font-semibold text-[#15803D] hover:bg-[#DCFCE7]"
+                    >
+                      Done
+                    </button>
+                  )}
+                  <span className="rounded-lg border border-[#E5E7EB] bg-white px-2 py-1 text-[10.5px] font-medium text-[#334155]">
+                    {sig.actionLabel}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* "What Should I Consider First?" Priority & One-Click Scheduling Card */}
       <ConsiderFirstCard onNavigate={onNavigate} />
