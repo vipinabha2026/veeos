@@ -1,3 +1,5 @@
+import { useState, type ReactNode } from 'react';
+import { RiCheckLine, RiFileCopyLine } from 'react-icons/ri';
 import type { CustomSpace, Project, SpaceEntry, ViewId } from '../types/cadence';
 import type {
   BreakdownTaskDraft,
@@ -25,43 +27,310 @@ import { ChevronRightIcon, NavIcon } from './Icons';
 const HIGHLIGHT_TONE_STYLES: Record<
   NonNullable<CopilotHighlightItem['tone']>,
   {
-    bg: string;
-    border: string;
+    dot: string;
     pillText: string;
     valueText: string;
   }
 > = {
   emerald: {
-    bg: 'bg-[#ECFDF5]',
-    border: 'border-[#A7F3D0]',
+    dot: 'bg-[#10B981]',
     pillText: 'text-[#059669]',
     valueText: 'text-[#065F46]',
   },
   blue: {
-    bg: 'bg-[#EFF6FF]',
-    border: 'border-[#BFDBFE]',
+    dot: 'bg-[#3B82F6]',
     pillText: 'text-[#2563EB]',
     valueText: 'text-[#1E40AF]',
   },
   violet: {
-    bg: 'bg-[#F5F3FF]',
-    border: 'border-[#DDD6FE]',
-    pillText: 'text-[#7C3AED]',
-    valueText: 'text-[#5B21B6]',
+    dot: 'bg-[#6366F1]',
+    pillText: 'text-[#4F46E5]',
+    valueText: 'text-[#3730A3]',
   },
   amber: {
-    bg: 'bg-[#FFFBEB]',
-    border: 'border-[#FDE68A]',
+    dot: 'bg-[#F59E0B]',
     pillText: 'text-[#D97706]',
     valueText: 'text-[#92400E]',
   },
   rose: {
-    bg: 'bg-[#FFF1F2]',
-    border: 'border-[#FECDD3]',
+    dot: 'bg-[#F43F5E]',
     pillText: 'text-[#E11D48]',
     valueText: 'text-[#9F1239]',
   },
 };
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\((https?:\/\/[^)]+)\))/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parts.push(text.slice(lastIdx, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(
+        <strong key={key++} className="font-semibold text-[#0F172A]">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <code
+          key={key++}
+          className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[12px] text-[#334155]"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      parts.push(
+        <em key={key++} className="italic text-[#334155]">
+          {token.slice(1, -1)}
+        </em>
+      );
+    } else if (token.startsWith('![') && match[3]) {
+      parts.push(
+        <img
+          key={key++}
+          src={match[3]}
+          alt={match[2] || 'Attachment'}
+          className="my-2 max-h-72 rounded-xl border border-[#E5E7EB] object-contain shadow-2xs"
+        />
+      );
+    } else if (match[4] && match[5]) {
+      parts.push(
+        <a
+          key={key++}
+          href={match[5]}
+          target="_blank"
+          rel="noreferrer"
+          className="font-medium text-[#4F46E5] underline decoration-[#4F46E5]/40 underline-offset-2 hover:decoration-[#4F46E5]"
+        >
+          {match[4]}
+        </a>
+      );
+    }
+    lastIdx = match.index + token.length;
+  }
+
+  if (lastIdx < text.length) {
+    parts.push(text.slice(lastIdx));
+  }
+  return parts;
+}
+
+function parseTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(trimmed);
+}
+
+function renderFormattedReply(raw: string): ReactNode {
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
+  const blocks: ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // Fenced code blocks ```lang ... ```
+    if (trimmed.startsWith('```')) {
+      const lang = trimmed.slice(3).trim() || 'code';
+      i++;
+      const codeLines: string[] = [];
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length && lines[i].trim().startsWith('```')) {
+        i++;
+      }
+      blocks.push(
+        <div
+          key={`code-${i}`}
+          className="my-2.5 overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#0F172A]"
+        >
+          <div className="flex items-center justify-between border-b border-white/10 bg-white/5 px-3 py-1.5 text-[10.5px] font-medium uppercase tracking-wider text-slate-300">
+            <span>{lang}</span>
+          </div>
+          <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-[1.55] text-slate-100">
+            <code>{codeLines.join('\n')}</code>
+          </pre>
+        </div>
+      );
+      continue;
+    }
+
+    // GFM Markdown Tables (| Col1 | Col2 |)
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      isTableSeparator(lines[i + 1])
+    ) {
+      const headers = parseTableRow(trimmed);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().includes('|')) {
+        rows.push(parseTableRow(lines[i]));
+        i++;
+      }
+      blocks.push(
+        <div
+          key={`tbl-${i}`}
+          className="my-3 overflow-x-auto rounded-xl border border-[#E5E7EB] bg-white shadow-2xs"
+        >
+          <table className="w-full border-collapse text-left text-[12.5px]">
+            <thead>
+              <tr className="border-b border-[#E5E7EB] bg-[#F8FAFC]">
+                {headers.map((h, hIdx) => (
+                  <th
+                    key={hIdx}
+                    className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-[#475569] whitespace-nowrap"
+                  >
+                    {renderInlineMarkdown(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F1F5F9]">
+              {rows.map((row, rIdx) => (
+                <tr key={rIdx} className="transition-colors hover:bg-[#FAFAFC]">
+                  {headers.map((_, cIdx) => (
+                    <td
+                      key={cIdx}
+                      className="px-3 py-2 text-[#1E293B] tabular-nums"
+                    >
+                      {renderInlineMarkdown(row[cIdx] ?? '')}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    if (/^---+$/.test(trimmed)) {
+      blocks.push(<hr key={`hr-${i}`} className="my-3 border-[#E2E8F0]" />);
+      i++;
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      blocks.push(
+        <h4
+          key={`h-${i}`}
+          className="mt-3 mb-1 text-[13.5px] font-semibold tracking-[-0.01em] text-[#0F172A] first:mt-0"
+        >
+          {renderInlineMarkdown(headingMatch[2])}
+        </h4>
+      );
+      i++;
+      continue;
+    }
+
+    if (/^[•\-*]\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^[•\-*]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[•\-*]\s+/, ''));
+        i++;
+      }
+      blocks.push(
+        <ul key={`ul-${i}`} className="my-2 space-y-1.5 pl-1">
+          {items.map((item, idx) => (
+            <li
+              key={idx}
+              className="flex items-start gap-2.5 text-[13.5px] leading-[1.6] text-[#334155] tabular-nums"
+            >
+              <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#94A3B8]" />
+              <span className="min-w-0 flex-1">{renderInlineMarkdown(item)}</span>
+            </li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
+        i++;
+      }
+      blocks.push(
+        <ol key={`ol-${i}`} className="my-2 space-y-1.5 pl-1">
+          {items.map((item, idx) => (
+            <li
+              key={idx}
+              className="flex items-start gap-2 text-[13.5px] leading-[1.6] text-[#334155] tabular-nums"
+            >
+              <span className="mt-[1px] min-w-[18px] shrink-0 text-[12px] font-semibold text-[#64748B]">
+                {idx + 1}.
+              </span>
+              <span className="min-w-0 flex-1">{renderInlineMarkdown(item)}</span>
+            </li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    if (trimmed.startsWith('> ')) {
+      blocks.push(
+        <blockquote
+          key={`bq-${i}`}
+          className="my-2 border-l-2 border-[#6366F1] bg-[#F8FAFC] py-1.5 pr-3 pl-3 text-[13px] leading-[1.55] text-[#334155]"
+        >
+          {renderInlineMarkdown(trimmed.slice(2))}
+        </blockquote>
+      );
+      i++;
+      continue;
+    }
+
+    const paraLines: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() !== '' &&
+      !/^(```|#{1,3}\s+|[•\-*]\s+|\d+\.\s+|>\s+|---+$)/.test(lines[i].trim()) &&
+      !(lines[i].trim().includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
+    ) {
+      paraLines.push(lines[i].trim());
+      i++;
+    }
+    blocks.push(
+      <p
+        key={`p-${i}`}
+        className="text-[13.5px] leading-[1.65] text-[#334155] tabular-nums [&:not(:first-child)]:mt-2"
+      >
+        {renderInlineMarkdown(paraLines.join(' '))}
+      </p>
+    );
+  }
+
+  return blocks;
+}
 
 interface CopilotMessageCardProps {
   messageId: string;
@@ -200,38 +469,66 @@ export function CopilotMessageCard({
     Boolean(resolvedDecision) ||
     Boolean(errorDetail);
 
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    const fullText = [resolvedHeadline, resolvedReply].filter(Boolean).join('\n\n');
+    void navigator.clipboard?.writeText(fullText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
   const isWelcomeCard = messageId === 'init-1';
 
   return (
     <div
-      className={`w-full max-w-[95%] rounded-2xl border px-4 py-3.5 shadow-[0_1px_4px_rgba(15,23,42,0.03)] ${
+      className={`group/msg w-full rounded-2xl border px-4 py-3.5 transition-all ${
         errorDetail
-          ? 'border-[#FECDD3] bg-[#FFF1F2]/70'
+          ? 'border-[#FECDD3] bg-[#FFF1F2]/80 shadow-[0_2px_8px_rgba(225,29,72,0.05)]'
           : isWelcomeCard
-            ? 'border-[#E0E7FF] bg-gradient-to-b from-[#F5F7FF] to-white'
-            : 'border-[#E2E8F0] bg-white'
+            ? 'border-[#E5E7EB] bg-white shadow-[0_2px_10px_rgba(15,23,42,0.04)]'
+            : 'border-[#E5E7EB] bg-white shadow-[0_2px_10px_rgba(15,23,42,0.04)]'
       }`}
     >
-      {resolvedHeadline && (
-        <div className="mb-2 flex items-center gap-2 border-b border-[#F1F5F9] pb-2">
-          <span
-            className={`h-2 w-2 shrink-0 rounded-full ${
-              errorDetail ? 'bg-[#E11D48]' : 'bg-[#4F46E5]'
-            }`}
-          />
-          <h3 className="text-[14px] font-bold tracking-[-0.01em] text-[#0F172A]">
-            {resolvedHeadline}
-          </h3>
+      {/* Editorial Assistant Header + Copy Action */}
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#E5E7EB] bg-[#F3F4F6] text-[10px]">
+            🪄
+          </span>
+          <span className="text-[11.5px] font-semibold tracking-[-0.01em] text-[#64748B]">
+            VeeOS Co-Pilot
+          </span>
         </div>
+        <button
+          type="button"
+          onClick={handleCopy}
+          title="Copy response"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#94A3B8] opacity-0 transition group-hover/msg:opacity-100 hover:bg-[#F1F5F9] hover:text-[#334155]"
+        >
+          {copied ? (
+            <>
+              <RiCheckLine className="h-3.5 w-3.5 text-[#10B981]" />
+              <span className="text-[#10B981]">Copied</span>
+            </>
+          ) : (
+            <>
+              <RiFileCopyLine className="h-3.5 w-3.5" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {resolvedHeadline && (
+        <h3 className="mb-2 text-[15px] font-semibold tracking-[-0.02em] text-[#0F172A]">
+          {resolvedHeadline}
+        </h3>
       )}
 
-      <p
-        className={`whitespace-pre-wrap text-[13px] leading-[1.5] text-[#475569] ${
-          hasSubsections ? 'mb-3' : ''
-        }`}
-      >
-        {resolvedReply}
-      </p>
+      <div className={hasSubsections ? 'mb-3.5' : ''}>
+        {renderFormattedReply(resolvedReply)}
+      </div>
 
       {errorDetail && (
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#FECDD3] bg-white px-3 py-2 text-[12px] text-[#9F1239]">
@@ -248,12 +545,14 @@ export function CopilotMessageCard({
         </div>
       )}
 
-      {/* Beautified Highlights Metric Cards */}
+      {/* Clean Hairline Highlights Grid */}
       {resolvedHighlights && resolvedHighlights.length > 0 && (
         <div
-          className={`grid gap-2.5 ${
-            expandedWidth && resolvedHighlights.length > 1
-              ? 'grid-cols-1 sm:grid-cols-2'
+          className={`grid gap-2 ${
+            resolvedHighlights.length > 1
+              ? expandedWidth
+                ? 'grid-cols-1 sm:grid-cols-2'
+                : 'grid-cols-1 sm:grid-cols-2'
               : 'grid-cols-1'
           }`}
         >
@@ -278,31 +577,30 @@ export function CopilotMessageCard({
                     onJumpToView(targetView, targetSpaceId);
                   }
                 }}
-                className={`group cursor-pointer rounded-[10px] border px-3 py-[10px] transition-all hover:brightness-[0.985] focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/30 ${style.border} ${style.bg}`}
+                className="group cursor-pointer rounded-xl border border-[#E5E7EB] bg-[#FAFAFC] px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all hover:border-[#D1D5DB] hover:bg-white focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/20"
               >
-                {/* Top Row: Uppercase Zone Pill + Category Icon & Chevron */}
                 <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`rounded-full bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em] ${style.pillText}`}
-                  >
-                    {badgeLabel}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 text-[11px] font-medium transition-transform group-hover:translate-x-0.5 ${style.pillText}`}
-                  >
-                    <NavIcon view={targetView} className="h-3.5 w-3.5" />
-                    <ChevronRightIcon className="h-3.5 w-3.5" />
+                  <div className="flex items-center gap-1.5">
+                    <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
+                    <span
+                      className={`text-[10px] font-semibold uppercase tracking-[0.06em] ${style.pillText}`}
+                    >
+                      {badgeLabel}
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-0.5 text-[11px] text-[#94A3B8] transition-all group-hover:translate-x-0.5 group-hover:text-[#475569]">
+                    <NavIcon view={targetView} className="h-3 w-3" />
+                    <ChevronRightIcon className="h-3 w-3" />
                   </span>
                 </div>
 
-                {/* Main Row: Title Left + Prominent Value Right (wraps cleanly without collisions) */}
-                <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-1">
-                  <div className="min-w-[110px] flex-1 break-words text-[13px] font-semibold leading-snug text-[#0F172A]">
+                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <div className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-[#0F172A]">
                     {hl.title}
                   </div>
                   {value && (
                     <div
-                      className={`max-w-full break-words text-right text-[13px] font-bold leading-tight tabular-nums ${style.valueText}`}
+                      className={`shrink-0 text-right text-[12.5px] font-bold tabular-nums ${style.valueText}`}
                     >
                       {value}
                     </div>
@@ -310,20 +608,20 @@ export function CopilotMessageCard({
                 </div>
 
                 {subtext && (
-                  <div className="mt-1 break-words text-[11.5px] leading-snug text-[#64748B] tabular-nums">
+                  <div className="mt-0.5 truncate text-[11px] text-[#64748B] tabular-nums">
                     {subtext}
                   </div>
                 )}
 
                 {hl.proposedAction && (
-                  <div className="mt-2.5 flex items-center justify-end border-t border-black/5 pt-2">
+                  <div className="mt-2 flex items-center justify-end border-t border-[#F1F5F9] pt-2">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         onStageHighlightAction(hl);
                       }}
-                      className="rounded-lg bg-[#4F46E5] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#4338CA]"
+                      className="rounded-lg bg-[#18181B] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#27272A]"
                     >
                       Stage Proposal
                     </button>

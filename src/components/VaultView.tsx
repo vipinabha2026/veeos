@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   RiArrowRightUpLine,
   RiCheckLine,
+  RiCloudLine,
   RiDeleteBinLine,
   RiEyeLine,
   RiEyeOffLine,
@@ -11,11 +12,13 @@ import {
   RiLayoutGridLine,
   RiListCheck2,
   RiLockLine,
+  RiRefreshLine,
   RiSearchLine,
   RiShieldCheckLine,
 } from 'react-icons/ri';
 import { useCadence } from '../context/CadenceContext';
 import type {
+  CadenceState,
   VaultCredential,
   VaultDocument,
   VaultDocumentCategory,
@@ -25,6 +28,11 @@ import {
   encryptJsonWithPin,
   hashVaultPin,
 } from '../utils/cryptoVault';
+import {
+  fetchEncryptedVaultFromDrive,
+  getDriveFolderUrl,
+  syncEncryptedVaultToDrive,
+} from '../utils/googleDriveSync';
 import { BrandLogo } from './BrandLogo';
 import { ShieldIcon } from './Icons';
 import { Modal } from './Modal';
@@ -56,6 +64,7 @@ function formatBytes(bytes?: number): string {
 export function VaultView() {
   const {
     state,
+    googleAccessToken,
     connectGoogleCalendarOAuth,
     setVaultPin,
     setEncryptedVaultData,
@@ -78,6 +87,90 @@ export function VaultView() {
   const [lockoutUntil, setLockoutUntil] = useState<number | null>(null);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [driveSyncStatus, setDriveSyncStatus] = useState<
+    'idle' | 'syncing' | 'synced' | 'error'
+  >('idle');
+  const [driveFolderId, setDriveFolderId] = useState<string | undefined>(
+    state.googleCalendarConfig?.driveFolderId
+  );
+  const [driveSheetUrl, setDriveSheetUrl] = useState<string | undefined>(undefined);
+  const [driveSyncError, setDriveSyncError] = useState<string | null>(null);
+  const hasFetchedDriveRef = useRef<string | null>(null);
+
+  const runDriveVaultSync = async () => {
+    if (!googleAccessToken) return;
+    setDriveSyncStatus('syncing');
+    setDriveSyncError(null);
+    try {
+      const res = await syncEncryptedVaultToDrive({
+        accessToken: googleAccessToken,
+        folderId: driveFolderId ?? state.googleCalendarConfig?.driveFolderId,
+        vaultPinHash: state.vaultPinHash,
+        encryptedVaultCredentials: state.encryptedVaultCredentials,
+        vaultDocs: state.vaultDocs.map((d) => ({
+          id: d.id,
+          title: d.title,
+          category: d.category,
+          expiryOrRenewal: d.expiryOrRenewal,
+          driveFileId: d.driveFileId,
+          driveWebViewLink: d.driveWebViewLink,
+        })),
+      });
+      setDriveFolderId(res.folderId);
+      if (res.sheetUrl) setDriveSheetUrl(res.sheetUrl);
+      setDriveSyncStatus('synced');
+    } catch (err) {
+      setDriveSyncStatus('error');
+      setDriveSyncError(err instanceof Error ? err.message : 'Drive sync failed');
+    }
+  };
+
+  // Auto-fetch encrypted Vault backup from Google Drive when connected on a new device/session
+  useEffect(() => {
+    if (!googleAccessToken) return;
+    if (hasFetchedDriveRef.current === googleAccessToken) return;
+    hasFetchedDriveRef.current = googleAccessToken;
+    let cancelled = false;
+
+    void fetchEncryptedVaultFromDrive({
+      accessToken: googleAccessToken,
+      folderId: driveFolderId ?? state.googleCalendarConfig?.driveFolderId,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setDriveFolderId(res.folderId);
+        if (
+          res.backup?.encryptedVaultCredentials &&
+          !state.encryptedVaultCredentials &&
+          state.vaultCredentials.length === 0
+        ) {
+          setEncryptedVaultData(
+            res.backup.encryptedVaultCredentials as NonNullable<
+              CadenceState['encryptedVaultCredentials']
+            >,
+            res.backup.vaultPinHash
+          );
+        }
+        setDriveSyncStatus('synced');
+      })
+      .catch(() => {
+        // Silent background check
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [googleAccessToken]);
+
+  // Real-time debounced auto-sync to Google Drive whenever Vault credentials or docs change
+  useEffect(() => {
+    if (!googleAccessToken) return;
+    if (!state.encryptedVaultCredentials && state.vaultDocs.length === 0) return;
+    const timer = setTimeout(() => {
+      void runDriveVaultSync();
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [googleAccessToken, state.encryptedVaultCredentials, state.vaultDocs]);
 
   const [activeTab, setActiveTab] = useState<'credentials' | 'documents'>(
     isPartner ? 'documents' : 'credentials'
@@ -698,13 +791,48 @@ export function VaultView() {
             <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[#18181B]">
               Vault &amp; Document Storage
             </h1>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-0.5 text-[11px] font-semibold text-[#15803D]">
-              <RiShieldCheckLine className="h-3.5 w-3.5 text-[#16A34A]" />
-              PIN Encrypted · Saved Locally
-            </span>
+            {googleAccessToken ? (
+              <span
+                title={driveSyncError ?? 'Encrypted credentials & document index auto-sync to Google Drive'}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                  driveSyncStatus === 'error'
+                    ? 'border-[#FECACA] bg-[#FEF2F2] text-[#DC2626]'
+                    : 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]'
+                }`}
+              >
+                <RiShieldCheckLine className="h-3.5 w-3.5 text-[#16A34A]" />
+                <span>
+                  {driveSyncStatus === 'syncing'
+                    ? 'PIN Encrypted · Syncing Drive...'
+                    : driveSyncStatus === 'error'
+                      ? 'PIN Encrypted · Drive Retry Needed'
+                      : 'PIN Encrypted · Synced to Google Drive'}
+                </span>
+                {(driveSheetUrl || getDriveFolderUrl(driveFolderId)) && (
+                  <a
+                    href={driveSheetUrl ?? getDriveFolderUrl(driveFolderId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="ml-1 inline-flex items-center gap-0.5 underline decoration-[#16A34A]/50 hover:text-[#14532D]"
+                  >
+                    <span>{driveSheetUrl ? 'Sheet' : 'Drive'}</span>
+                    <RiArrowRightUpLine className="h-3 w-3" />
+                  </a>
+                )}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void connectGoogleCalendarOAuth()}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#475569] shadow-2xs transition-colors hover:border-[#C7D2FE] hover:bg-[#EEF2FF] hover:text-[#4F46E5]"
+              >
+                <RiCloudLine className="h-3.5 w-3.5 text-[#4F46E5]" />
+                <span>PIN Encrypted · Connect Google Drive Sync</span>
+              </button>
+            )}
           </div>
           <p className="mt-0.5 text-[13px] text-[#6B7280]">
-            Private login storage and personal document archive.
+            Private login storage and personal document archive — auto-synced to Google Drive &amp; Sheet index.
           </p>
         </div>
 
@@ -714,6 +842,19 @@ export function VaultView() {
               <RiCheckLine className="h-3.5 w-3.5" />
               {copiedMsg}
             </span>
+          )}
+          {googleAccessToken && (
+            <button
+              type="button"
+              onClick={() => void runDriveVaultSync()}
+              disabled={driveSyncStatus === 'syncing'}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#18181B] transition-colors hover:bg-[#F9FAFB] disabled:opacity-50"
+            >
+              <RiRefreshLine
+                className={`h-3.5 w-3.5 text-[#4F46E5] ${driveSyncStatus === 'syncing' ? 'animate-spin' : ''}`}
+              />
+              <span>Sync Drive</span>
+            </button>
           )}
           <button
             type="button"
@@ -1643,7 +1784,7 @@ export function VaultView() {
         open={addDocModal}
         onClose={() => setAddDocModal(false)}
         title="Upload Document or Statement"
-        subtitle="Files are saved locally on this device so large PDFs work smoothly"
+        subtitle="Files are encrypted &amp; backed up to Google Drive + local cache for instant cross-device access"
         accentColor="#111827"
       >
         <form onSubmit={(e) => void handleAddDoc(e)} className="space-y-3.5">

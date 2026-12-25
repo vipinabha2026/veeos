@@ -14,6 +14,18 @@ import type {
 export type CopilotBadgeZone = 'Work' | 'Projects' | 'Personal' | 'Finances';
 export type CopilotZoneFilter = 'All' | Zone;
 export type CopilotModelId = 'gemini-3.5-flash-lite' | 'gemini-3.5-pro';
+export type CopilotLayoutMode = 'compact' | 'half' | 'full';
+
+export interface CopilotFileAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'image' | 'document';
+  dataUrl?: string;
+  base64Data?: string;
+  textPreview?: string;
+}
 
 export interface CopilotAction {
   type?:

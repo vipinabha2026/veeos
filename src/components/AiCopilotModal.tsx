@@ -1,5 +1,16 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  RiAddLine,
+  RiArrowDownSLine,
+  RiCollapseDiagonalLine,
+  RiDeleteBinLine,
+  RiExpandDiagonalLine,
+  RiFileTextLine,
+  RiLayoutColumnLine,
+  RiSearchLine,
+  RiSideBarLine,
+} from 'react-icons/ri';
 import { useCadence } from '../context/CadenceContext';
 import {
   formatMoney,
@@ -19,6 +30,8 @@ import {
   type CopilotAction,
   type CopilotBadgeZone,
   type CopilotEntityMention,
+  type CopilotFileAttachment,
+  type CopilotLayoutMode,
   type CopilotModelId,
   type CopilotZoneFilter,
   type ExecutionProposal,
@@ -62,7 +75,6 @@ import {
   BoltIcon,
   CheckIcon,
   CloseIcon,
-  ExpandIcon,
   LowEnergyIcon,
 } from './Icons';
 
@@ -78,6 +90,8 @@ interface ChatMessage {
   role: 'assistant' | 'user';
   headline?: string;
   text: string;
+  createdAt?: string;
+  attachments?: CopilotFileAttachment[];
   errorDetail?: string;
   retryPrompt?: string;
   highlights?: CopilotHighlightItem[];
@@ -98,6 +112,48 @@ interface ChatMessage {
     previousState?: ReturnType<typeof useCadence>['state'];
   };
   decision?: StrategicDecisionPayload;
+}
+
+interface SavedConversation {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+  proposals: Record<string, ExecutionProposal>;
+}
+
+const COPILOT_CONVS_KEY = 'veeos_copilot_conversations_v1';
+const COPILOT_LAYOUT_KEY = 'veeos_copilot_layout_v1';
+
+function loadSavedConversations(): SavedConversation[] {
+  try {
+    const raw = localStorage.getItem(COPILOT_CONVS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveConversationsSafe(convs: SavedConversation[]) {
+  try {
+    const trimmed = convs.slice(0, 30).map((c) => ({
+      ...c,
+      messages: c.messages.map((m) => ({
+        ...m,
+        // Strip large base64 payloads from localStorage so quota never overflows
+        attachments: m.attachments?.map((a) => ({
+          ...a,
+          base64Data: undefined,
+          dataUrl: a.dataUrl && a.dataUrl.length < 150000 ? a.dataUrl : undefined,
+        })),
+      })),
+    }));
+    localStorage.setItem(COPILOT_CONVS_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Ignore quota errors
+  }
 }
 
 const INITIAL_MESSAGE: ChatMessage = {
@@ -272,7 +328,26 @@ export function AiCopilotModal({
     deleteBrainDump,
   } = useCadence();
 
-  const [expandedWidth, setExpandedWidth] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<CopilotLayoutMode>(() => {
+    try {
+      const saved = localStorage.getItem(COPILOT_LAYOUT_KEY);
+      if (saved === 'compact' || saved === 'half' || saved === 'full') return saved;
+    } catch {
+      // ignore
+    }
+    return 'compact';
+  });
+  const expandedWidth = layoutMode !== 'compact';
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [chatSearch, setChatSearch] = useState('');
+  const [conversations, setConversations] = useState<SavedConversation[]>(() =>
+    loadSavedConversations()
+  );
+  const [activeConvId, setActiveConvId] = useState<string>(() => {
+    const existing = loadSavedConversations();
+    return existing[0]?.id ?? makeCopilotId('conv');
+  });
   const [copilotSettingsOpen, setCopilotSettingsOpen] = useState(false);
   const [zoneOverride, setZoneOverride] = useState<{
     forZone: Zone;
@@ -294,10 +369,90 @@ export function AiCopilotModal({
   const [attachedMentions, setAttachedMentions] = useState<
     CopilotEntityMention[]
   >([]);
-  const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_MESSAGE]);
+  const [attachedFiles, setAttachedFiles] = useState<CopilotFileAttachment[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    const existing = loadSavedConversations();
+    return existing[0]?.messages?.length ? existing[0].messages : [INITIAL_MESSAGE];
+  });
   const [proposals, setProposals] = useState<Record<string, ExecutionProposal>>(
-    {}
+    () => {
+      const existing = loadSavedConversations();
+      return existing[0]?.proposals ?? {};
+    }
   );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COPILOT_LAYOUT_KEY, layoutMode);
+    } catch {
+      // ignore
+    }
+  }, [layoutMode]);
+
+  useEffect(() => {
+    const hasUserMessage = messages.some((m) => m.role === 'user');
+    if (!hasUserMessage) return;
+    const firstUser = messages.find((m) => m.role === 'user');
+    const title =
+      (firstUser?.text || firstUser?.attachments?.[0]?.name || 'New Conversation')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 48) || 'New Conversation';
+    setConversations((prev) => {
+      const nowIso = new Date().toISOString();
+      const idx = prev.findIndex((c) => c.id === activeConvId);
+      const updated: SavedConversation = {
+        id: activeConvId,
+        title,
+        updatedAt: nowIso,
+        messages,
+        proposals,
+      };
+      const next =
+        idx >= 0
+          ? [updated, ...prev.filter((c) => c.id !== activeConvId)]
+          : [updated, ...prev];
+      saveConversationsSafe(next);
+      return next;
+    });
+  }, [messages, proposals, activeConvId]);
+
+  const startNewConversation = () => {
+    const newId = makeCopilotId('conv');
+    setActiveConvId(newId);
+    setMessages([INITIAL_MESSAGE]);
+    setProposals({});
+    setAttachedFiles([]);
+    setAttachedMentions([]);
+    setInput('');
+  };
+
+  const switchConversation = (conv: SavedConversation) => {
+    setActiveConvId(conv.id);
+    setMessages(conv.messages.length > 0 ? conv.messages : [INITIAL_MESSAGE]);
+    setProposals(conv.proposals ?? {});
+    setAttachedFiles([]);
+    setAttachedMentions([]);
+    if (layoutMode !== 'full') setHistoryOpen(false);
+  };
+
+  const deleteConversation = (convId: string) => {
+    setConversations((prev) => {
+      const next = prev.filter((c) => c.id !== convId);
+      saveConversationsSafe(next);
+      return next;
+    });
+    if (convId === activeConvId) {
+      startNewConversation();
+    }
+  };
+
+  const clearAllConversations = () => {
+    setConversations([]);
+    saveConversationsSafe([]);
+    startNewConversation();
+    setHistoryOpen(false);
+  };
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const isRecovery = state.burnout.recoveryModeActive;
@@ -5484,9 +5639,10 @@ export function AiCopilotModal({
     promptText: string,
     options?: { skipAppendUser?: boolean }
   ) => {
-    const trimmed = promptText.trim();
+    const trimmed = promptText.trim() || (attachedFiles.length > 0 ? `Analyze attached file(s): ${attachedFiles.map((f) => f.name).join(', ')}` : '');
     if (!trimmed || loading) return;
 
+    const currentAttachments = options?.skipAppendUser ? [] : attachedFiles;
     const mentionsSummary =
       attachedMentions.length > 0
         ? ` [Attached: ${attachedMentions.map((m) => `@${m.name} (${m.kind})`).join(', ')}]`
@@ -5500,6 +5656,8 @@ export function AiCopilotModal({
             id: makeCopilotId('u'),
             role: 'user',
             text: trimmed,
+            createdAt: new Date().toISOString(),
+            attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
           },
         ];
 
@@ -5507,6 +5665,7 @@ export function AiCopilotModal({
       setMessages(nextHistory);
       setInput('');
       setAttachedMentions([]);
+      setAttachedFiles([]);
     }
 
     if (state.geminiApiKey) {
@@ -5787,7 +5946,8 @@ CORE BEHAVIOR:
       • Assets & Pipeline: update_land_plot, ADD_OWNED_ASSET, DELETE_OWNED_ASSET, ADD_ASSET_BUILD, UPDATE_ASSET_BUILD_PROGRESS, DELETE_ASSET_BUILD
       • Personal Life, Career & Spaces: LOG_HABIT, DELETE_HABIT, ADD_COMMITMENT, UPDATE_COMMITMENT_STATUS, DELETE_COMMITMENT, ADD_PRO_DELIVERABLE, UPDATE_PRO_DELIVERABLE, DELETE_PRO_DELIVERABLE, add_trip, UPDATE_TRIP, CONTRIBUTE_TRIP_JAR, DELETE_TRIP, add_wishlist, UPDATE_WISHLIST_ITEM, DELETE_WISHLIST_ITEM, ADD_SPACE_ITEMS, UPDATE_SPACE_ENTRY, DELETE_SPACE_ENTRY, ADD_BIRTHDAY_EVENT, UPDATE_BIRTHDAY_EVENT, DELETE_BIRTHDAY_EVENT
       • Navigation: OPEN_VIEW ("dashboard" | "calendar" | "notes" | "reports" | "startups" | "career" | "finance" | "assets" | "vault" | "life" | "spaces" | "wishlist" | "blueprint" | "reset" | "integrations" | "settings")
-      • EXECUTIVE ASSISTANT ANALYSIS & REPORTING: When asked to analyze data or generate a report (daily/weekly/monthly/finance/productivity/project/life report), compute real numbers from workspaceSnapshot (income vs expenses, savings rate, top spending categories, unpaid bills/rituals, investment gain, task completion vs overdue count, focus hours, startup revenue/burn, habit streaks, upcoming birthdays/expiries), give a crisp executive summary in "reply" with concrete insights & recommendations, and populate 4–6 "highlights" cards with exact metrics. Keep "proposed_actions": [] unless the user asks to take action.
+      • EXECUTIVE ASSISTANT ANALYSIS & REPORTING: When asked to analyze data or generate a report (daily/weekly/monthly/finance/productivity/project/life report), compute real numbers from workspaceSnapshot (income vs expenses, savings rate, top spending categories, unpaid bills/rituals, investment gain, task completion vs overdue count, focus hours, startup revenue/burn, habit streaks, upcoming birthdays/expiries), give a crisp executive summary in "reply" with Markdown tables (| Col | ... |) when comparing items, and populate 4–6 "highlights" cards with exact metrics. Keep "proposed_actions": [] unless the user asks to take action.
+      • RICH FORMATTING: Use GitHub-flavored Markdown tables (| ... |), bullet lists, bold headings, and fenced code blocks inside "reply" whenever helpful. When the user attaches images, screenshots, or documents, analyze their full contents directly.
 7. HIGHLIGHT CARDS: EVERY highlight object MUST use these exact 4 fields:
    { "label": "Work | Projects | Personal | Finances", "title": "Exact item name", "meta": "Duration, timing, or metric", "tone": "blue | emerald | amber | violet" }
 8. OUTPUT STRICT JSON ONLY (no markdown code fences, no model names):
@@ -5856,10 +6016,32 @@ ${JSON.stringify(workspaceSnapshot)}`;
         };
       }
 
-      const historyContents = normalizedTurns.map((t) => ({
-        role: t.role,
-        parts: [{ text: t.text }],
-      }));
+      const historyContents = normalizedTurns.map((t, idx) => {
+        const isFinalUserTurn = idx === normalizedTurns.length - 1 && t.role === 'user';
+        const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
+          { text: t.text },
+        ];
+        if (isFinalUserTurn && currentAttachments.length > 0) {
+          for (const att of currentAttachments) {
+            if (att.base64Data) {
+              parts.push({
+                inlineData: {
+                  mimeType: att.mimeType,
+                  data: att.base64Data,
+                },
+              });
+            } else if (att.textPreview) {
+              parts.push({
+                text: `\n\n[Attached Document: ${att.name}]\n${att.textPreview}`,
+              });
+            }
+          }
+        }
+        return {
+          role: t.role,
+          parts,
+        };
+      });
 
       const preferredModel =
         modelId === 'gemini-3.5-pro'
@@ -6181,38 +6363,173 @@ ${JSON.stringify(workspaceSnapshot)}`;
         animate={{
           x: 0,
           opacity: 1,
-          maxWidth: expandedWidth ? 680 : 400,
+          maxWidth:
+            layoutMode === 'full'
+              ? '100vw'
+              : layoutMode === 'half'
+                ? '50vw'
+                : 420,
         }}
         transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-        className="flex h-full w-full flex-col border-l border-[#E2E8F0] bg-white shadow-2xl"
+        className={`flex h-full w-full flex-col bg-white shadow-2xl ${
+          layoutMode === 'full' ? '' : 'border-l border-[#E2E8F0]'
+        } ${layoutMode === 'half' ? 'min-w-[min(100vw,540px)]' : ''}`}
       >
-        {/* Top Context-Aware Co-Pilot Header */}
-        <div className="border-b border-[#E2E8F0] bg-white px-4 pt-3.5 pb-2.5">
+        {/* Top Cloudflare-AI Style Header */}
+        <div className="border-b border-[#E5E7EB] bg-white px-4 py-2.5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-8 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5E7EB] bg-white px-0.5 shadow-2xs">
-                <span className="text-[18px] leading-none" aria-hidden="true">
-                  🪄
-                </span>
-              </span>
-              <div className="min-w-0">
-                <h2 className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-[#0F172A]">
-                  VeeOS Co-Pilot
-                </h2>
+            {layoutMode === 'full' ? (
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                {sidebarCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarCollapsed(false)}
+                    title="Show chats sidebar"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+                  >
+                    <RiSideBarLine className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <div className="flex-1 text-center">
+                  <span className="inline-block max-w-[360px] truncate text-[13px] font-medium text-[#64748B]">
+                    {conversations.find((c) => c.id === activeConvId)?.title || 'New Chat'}
+                  </span>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="relative min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen((v) => !v)}
+                  className="inline-flex max-w-[230px] items-center gap-1 rounded-lg px-1.5 py-1 text-[13.5px] font-semibold tracking-[-0.01em] text-[#0F172A] transition-colors hover:bg-[#F4F4F5]"
+                >
+                  <span className="truncate">
+                    {conversations.find((c) => c.id === activeConvId)?.title || 'New Chat'}
+                  </span>
+                  <RiArrowDownSLine className="h-4 w-4 shrink-0 text-[#64748B]" />
+                </button>
+                {historyOpen && (
+                  <div className="absolute left-0 top-9 z-50 w-72 rounded-2xl border border-[#E5E7EB] bg-white p-2 shadow-xl">
+                    <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-1.5">
+                      <RiSearchLine className="h-3.5 w-3.5 text-[#94A3B8]" />
+                      <input
+                        type="text"
+                        value={chatSearch}
+                        onChange={(e) => setChatSearch(e.target.value)}
+                        placeholder="Search chats..."
+                        className="w-full bg-transparent text-[11.5px] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
+                      />
+                    </div>
+                    <div className="max-h-64 space-y-0.5 overflow-y-auto">
+                      {conversations
+                        .filter((c) =>
+                          !chatSearch.trim() ||
+                          c.title.toLowerCase().includes(chatSearch.toLowerCase())
+                        )
+                        .map((conv) => (
+                          <div
+                            key={conv.id}
+                            className={`group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 ${
+                              conv.id === activeConvId
+                                ? 'bg-[#F4F4F5] font-semibold text-[#0F172A]'
+                                : 'text-[#475569] hover:bg-[#F8FAFC]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => switchConversation(conv)}
+                              className="min-w-0 flex-1 truncate text-left text-[12px]"
+                            >
+                              {conv.title}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteConversation(conv.id)}
+                              title="Delete chat"
+                              className="rounded p-1 text-[#94A3B8] transition-colors hover:bg-[#FEE2E2] hover:text-[#DC2626]"
+                            >
+                              <RiDeleteBinLine className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      {conversations.length === 0 && (
+                        <p className="px-2 py-3 text-center text-[11.5px] text-[#94A3B8]">
+                          No saved chats yet.
+                        </p>
+                      )}
+                    </div>
+                    {conversations.length > 0 && (
+                      <div className="mt-1.5 border-t border-[#F1F5F9] pt-1.5">
+                        <button
+                          type="button"
+                          onClick={clearAllConversations}
+                          className="flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-medium text-[#64748B] transition-colors hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                        >
+                          <RiDeleteBinLine className="h-3.5 w-3.5" />
+                          <span>Delete All Chat History</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
-            <div className="relative flex shrink-0 items-center gap-1.5">
+            <div className="relative flex shrink-0 items-center gap-1">
+              {layoutMode !== 'full' && (
+                <button
+                  type="button"
+                  onClick={startNewConversation}
+                  title="New chat"
+                  aria-label="New chat"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#475569] transition-colors hover:bg-[#F4F4F5] hover:text-[#0F172A]"
+                >
+                  <RiAddLine className="h-4 w-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setLayoutMode((m) => (m === 'half' ? 'compact' : 'half'))
+                }
+                title={layoutMode === 'half' ? 'Compact drawer' : 'Half screen'}
+                aria-label="Toggle half screen"
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                  layoutMode === 'half'
+                    ? 'bg-[#F4F4F5] text-[#0F172A]'
+                    : 'text-[#64748B] hover:bg-[#F4F4F5] hover:text-[#0F172A]'
+                }`}
+              >
+                <RiLayoutColumnLine className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setLayoutMode((m) => (m === 'full' ? 'compact' : 'full'))
+                }
+                title={layoutMode === 'full' ? 'Exit full screen' : 'Full screen'}
+                aria-label="Toggle full screen"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F4F4F5] hover:text-[#0F172A]"
+              >
+                {layoutMode === 'full' ? (
+                  <RiCollapseDiagonalLine className="h-3.5 w-3.5" />
+                ) : (
+                  <RiExpandDiagonalLine className="h-3.5 w-3.5" />
+                )}
+              </button>
+
               {/* Co-Pilot Settings Gear */}
               <button
                 type="button"
                 onClick={() => setCopilotSettingsOpen((v) => !v)}
                 title="Co-Pilot Settings"
                 aria-label="Co-Pilot Settings"
-                className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border text-[12px] transition-colors ${
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-lg text-[12px] transition-colors ${
                   copilotSettingsOpen
-                    ? 'border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5]'
-                    : 'border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                    ? 'bg-[#EEF2FF] text-[#4F46E5]'
+                    : 'text-[#64748B] hover:bg-[#F4F4F5] hover:text-[#0F172A]'
                 }`}
               >
                 ⚙
@@ -6259,41 +6576,12 @@ ${JSON.stringify(workspaceSnapshot)}`;
                   </div>
                 </div>
               )}
-              {/* Expand / Collapse Width Toggle (400px <-> 680px) */}
-              <button
-                type="button"
-                onClick={() => setExpandedWidth((v) => !v)}
-                title={
-                  expandedWidth ? 'Collapse drawer (400px)' : 'Expand drawer (680px)'
-                }
-                aria-label={
-                  expandedWidth ? 'Collapse drawer width' : 'Expand drawer width'
-                }
-                className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border text-[12px] transition-colors ${
-                  expandedWidth
-                    ? 'border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5]'
-                    : 'border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
-                }`}
-              >
-                <ExpandIcon className="h-3.5 w-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMessages([INITIAL_MESSAGE]);
-                  setProposals({});
-                }}
-                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
-              >
-                Clear
-              </button>
 
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Close AI Co-Pilot"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#64748B] transition-colors hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F4F4F5] hover:text-[#0F172A]"
               >
                 <CloseIcon className="h-3.5 w-3.5" />
               </button>
@@ -6384,8 +6672,120 @@ ${JSON.stringify(workspaceSnapshot)}`;
           )}
         </div>
 
-        {/* Chat Stream */}
-        <div className="flex-1 space-y-3.5 overflow-y-auto bg-gradient-to-br from-[#F5F3FF] via-[#FFFFFF] to-[#ECFEFF] p-4">
+        {/* Workspace Body: Cloudflare-AI Full-Screen Sidebar + Main Chat Column */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {layoutMode === 'full' && !sidebarCollapsed && (
+            <aside className="flex w-[248px] shrink-0 flex-col border-r border-[#E5E7EB] bg-[#FAFAFC]">
+              <div className="flex items-center justify-between px-3.5 py-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-[15px]" aria-hidden="true">🪄</span>
+                  <span className="text-[13px] font-semibold text-[#0F172A]">Chat</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSidebarCollapsed(true)}
+                  title="Collapse sidebar"
+                  className="rounded-lg p-1 text-[#64748B] hover:bg-[#EFEFF2] hover:text-[#0F172A]"
+                >
+                  <RiSideBarLine className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="space-y-1 px-2.5 pb-2">
+                <button
+                  type="button"
+                  onClick={startNewConversation}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-[#0F172A] transition-colors hover:bg-[#EFEFF2]"
+                >
+                  <RiAddLine className="h-4 w-4 text-[#64748B]" />
+                  <span>New chat</span>
+                </button>
+                <div className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[#64748B] focus-within:bg-white focus-within:ring-1 focus-within:ring-[#E5E7EB]">
+                  <RiSearchLine className="h-3.5 w-3.5 shrink-0" />
+                  <input
+                    type="text"
+                    value={chatSearch}
+                    onChange={(e) => setChatSearch(e.target.value)}
+                    placeholder="Search"
+                    className="w-full bg-transparent text-[12.5px] text-[#0F172A] placeholder:text-[#64748B] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2">
+                {conversations.length === 0 ? (
+                  <p className="px-2 py-4 text-center text-[11.5px] text-[#94A3B8]">
+                    Your conversations auto-save here once you send a message.
+                  </p>
+                ) : (
+                  <>
+                    <div className="px-2 pb-1 text-[10.5px] font-semibold text-[#64748B]">
+                      Recent
+                    </div>
+                    {conversations
+                      .filter((c) =>
+                        !chatSearch.trim() ||
+                        c.title.toLowerCase().includes(chatSearch.toLowerCase())
+                      )
+                      .map((conv) => {
+                        const isActive = conv.id === activeConvId;
+                        return (
+                          <div
+                            key={conv.id}
+                            className={`group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
+                              isActive
+                                ? 'bg-[#EFEFF2] font-medium text-[#0F172A]'
+                                : 'text-[#475569] hover:bg-[#F4F4F5] hover:text-[#0F172A]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => switchConversation(conv)}
+                              className="min-w-0 flex-1 truncate text-left text-[12.5px]"
+                            >
+                              {conv.title}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteConversation(conv.id)}
+                              title="Delete conversation"
+                              className="rounded p-1 text-[#94A3B8] transition-colors hover:bg-[#FEE2E2] hover:text-[#DC2626]"
+                            >
+                              <RiDeleteBinLine className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                  </>
+                )}
+              </div>
+              {conversations.length > 0 && (
+                <div className="border-t border-[#E5E7EB] p-2.5">
+                  <button
+                    type="button"
+                    onClick={clearAllConversations}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white py-1.5 text-[11.5px] font-medium text-[#64748B] shadow-2xs transition-colors hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                  >
+                    <RiDeleteBinLine className="h-3.5 w-3.5" />
+                    <span>Clear History</span>
+                  </button>
+                </div>
+              )}
+            </aside>
+          )}
+
+          <div className="flex min-w-0 flex-1 flex-col">
+            {/* Chat Stream with light canvas + subtle dot grid so white message cards pop cleanly */}
+            <div
+              className="flex-1 overflow-y-auto bg-[#F4F5F8] p-4"
+              style={{
+                backgroundImage: 'radial-gradient(#E2E5EC 1px, transparent 1px)',
+                backgroundSize: '18px 18px',
+              }}
+            >
+              <div
+                className={`space-y-4 ${
+                  layoutMode !== 'compact' ? 'mx-auto w-full max-w-3xl' : ''
+                }`}
+              >
           {!state.geminiApiKey && (
             <form
               onSubmit={(e) => {
@@ -6428,8 +6828,30 @@ ${JSON.stringify(workspaceSnapshot)}`;
                   }`}
                 >
                   {m.role === 'user' ? (
-                    <div className="flex flex-col items-end gap-1 max-w-[85%]">
-                      <div className="rounded-[14px] rounded-br-[4px] bg-[#0F172A] px-[14px] py-[10px] text-[13px] leading-[1.45] text-white shadow-2xs">
+                    <div className="flex max-w-[85%] flex-col items-end gap-1.5">
+                      {m.attachments && m.attachments.length > 0 && (
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                          {m.attachments.map((att) =>
+                            att.kind === 'image' && att.dataUrl ? (
+                              <img
+                                key={att.id}
+                                src={att.dataUrl}
+                                alt={att.name}
+                                className="max-h-40 rounded-xl border border-[#E2E8F0] object-cover shadow-2xs"
+                              />
+                            ) : (
+                              <span
+                                key={att.id}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#334155] shadow-2xs"
+                              >
+                                <RiFileTextLine className="h-3.5 w-3.5 text-[#4F46E5]" />
+                                <span className="max-w-[160px] truncate">{att.name}</span>
+                              </span>
+                            )
+                          )}
+                        </div>
+                      )}
+                      <div className="rounded-2xl rounded-br-sm border border-[#E2E4E9] bg-[#ECEEF2] px-4 py-2.5 text-[13.5px] leading-[1.5] text-[#111827] shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
                         <p className="whitespace-pre-wrap">{m.text}</p>
                       </div>
                       <span className="text-[10px] tabular-nums text-slate-400 px-1">
@@ -6499,28 +6921,46 @@ ${JSON.stringify(workspaceSnapshot)}`;
             </div>
           )}
           <div ref={endRef} />
-        </div>
+              </div>
+            </div>
 
-        {/* Multi-Modal Power-User Command Composer */}
-        <CommandComposer
-          currentView={currentView}
-          input={input}
-          onChangeInput={setInput}
-          loading={loading}
-          modelId={modelId}
-          onChangeModelId={setModelId}
-          entities={mentionEntities}
-          attachedMentions={attachedMentions}
-          onAttachMention={(ent) =>
-            setAttachedMentions((prev) =>
-              prev.some((x) => x.id === ent.id) ? prev : [...prev, ent]
-            )
-          }
-          onRemoveMention={(id) =>
-            setAttachedMentions((prev) => prev.filter((x) => x.id !== id))
-          }
-          onSend={sendPrompt}
-        />
+            {/* Multi-Modal Power-User Command Composer */}
+            <div
+              className={
+                layoutMode !== 'compact'
+                  ? 'border-t border-[#E2E8F0] bg-white px-4 [&>div]:mx-auto [&>div]:max-w-3xl [&>div]:border-t-0'
+                  : ''
+              }
+            >
+              <CommandComposer
+                currentView={currentView}
+                input={input}
+                onChangeInput={setInput}
+                loading={loading}
+                modelId={modelId}
+                onChangeModelId={setModelId}
+                entities={mentionEntities}
+                attachedMentions={attachedMentions}
+                onAttachMention={(ent) =>
+                  setAttachedMentions((prev) =>
+                    prev.some((x) => x.id === ent.id) ? prev : [...prev, ent]
+                  )
+                }
+                onRemoveMention={(id) =>
+                  setAttachedMentions((prev) => prev.filter((x) => x.id !== id))
+                }
+                attachedFiles={attachedFiles}
+                onAttachFiles={(files) =>
+                  setAttachedFiles((prev) => [...prev, ...files].slice(0, 5))
+                }
+                onRemoveFile={(id) =>
+                  setAttachedFiles((prev) => prev.filter((x) => x.id !== id))
+                }
+                onSend={sendPrompt}
+              />
+            </div>
+          </div>
+        </div>
       </motion.div>
     </div>
   );
