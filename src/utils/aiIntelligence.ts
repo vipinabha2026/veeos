@@ -6,6 +6,7 @@ import type {
   FinanceBucket,
   NoteScope,
   UpcomingEvent,
+  ViewId,
   Zone,
 } from '../types/cadence';
 import {
@@ -1185,4 +1186,257 @@ export function analyzeSilentPatterns(
   }
 
   return insights;
+}
+
+export interface ProactiveSignal {
+  id: string;
+  kind:
+    | 'upcoming_event'
+    | 'finished_event'
+    | 'due_task'
+    | 'bill_due'
+    | 'ritual_pending'
+    | 'birthday_soon'
+    | 'doc_expiry';
+  urgency: 'urgent' | 'soon' | 'info';
+  title: string;
+  detail: string;
+  actionLabel: string;
+  promptOnTap: string;
+  targetView: ViewId;
+  focusTarget?: {
+    kind: 'task' | 'event' | 'project' | 'note';
+    id?: string;
+    title?: string;
+    date?: string;
+  };
+  completeTaskId?: string;
+}
+
+export function computeProactiveSignals(
+  state: CadenceState,
+  now = new Date()
+): ProactiveSignal[] {
+  const signals: ProactiveSignal[] = [];
+  const todayIso = toLocalIsoDate(now);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+  // 1. Upcoming events/meetings within next 120 minutes, or recently ended today
+  const todaysEvents = state.calendarReminders
+    .filter((r) => r.date === todayIso)
+    .map((r) => {
+      const startM = parseTimeToMinutes(r.time) ?? 9 * 60;
+      const endM = parseTimeToMinutes(r.endTime) ?? startM + 60;
+      return { r, startM, endM };
+    })
+    .sort((a, b) => a.startM - b.startM);
+
+  for (const { r, startM, endM } of todaysEvents) {
+    const minsUntil = startM - nowMinutes;
+    const minsSinceEnd = nowMinutes - endM;
+    if (minsUntil >= 0 && minsUntil <= 120) {
+      signals.push({
+        id: `sig-up-${r.id}`,
+        kind: 'upcoming_event',
+        urgency: minsUntil <= 30 ? 'urgent' : 'soon',
+        title:
+          minsUntil === 0
+            ? `Starting now: ${r.title}`
+            : `In ${minsUntil}m: ${r.title}`,
+        detail: `${formatTime12h(r.time)} · Prep agenda or open event`,
+        actionLabel: 'Open Event',
+        promptOnTap: `Prep agenda & checklist for "${r.title}" at ${formatTime12h(r.time)}`,
+        targetView: 'calendar',
+        focusTarget: { kind: 'event', id: r.id, title: r.title, date: r.date },
+      });
+    } else if (minsSinceEnd >= 0 && minsSinceEnd <= 180) {
+      signals.push({
+        id: `sig-fin-${r.id}`,
+        kind: 'finished_event',
+        urgency: 'info',
+        title: `Finished: ${r.title}?`,
+        detail: `Ended at ${formatTime12h(r.endTime ?? r.time)} · Log outcome or follow-up?`,
+        actionLabel: 'Review',
+        promptOnTap: `I just finished "${r.title}". Summarize follow-ups or create next task.`,
+        targetView: 'calendar',
+        focusTarget: { kind: 'event', id: r.id, title: r.title, date: r.date },
+      });
+    }
+  }
+
+  // 2. Top overdue or due-today task
+  const openTasks = state.tasks.filter((t) => t.status === 'Todo');
+  const urgentTask =
+    openTasks.find((t) => t.dueDate && t.dueDate < todayIso) ??
+    openTasks.find((t) => t.dueDate === todayIso && t.priority === 'Urgent') ??
+    openTasks.find((t) => t.dueDate === todayIso);
+
+  if (urgentTask) {
+    const isOverdue = Boolean(urgentTask.dueDate && urgentTask.dueDate < todayIso);
+    signals.push({
+      id: `sig-task-${urgentTask.id}`,
+      kind: 'due_task',
+      urgency: isOverdue ? 'urgent' : 'soon',
+      title: isOverdue
+        ? `Overdue: ${urgentTask.title}`
+        : `Due today: ${urgentTask.title}`,
+      detail: `${urgentTask.durationMinutes}m · Want to mark complete or reschedule?`,
+      actionLabel: 'Open Task',
+      promptOnTap: `Should I complete or reschedule "${urgentTask.title}" today?`,
+      targetView: 'dashboard',
+      focusTarget: { kind: 'task', id: urgentTask.id, title: urgentTask.title },
+      completeTaskId: urgentTask.id,
+    });
+  }
+
+  // 3. Unpaid bills due within 5 days
+  const todayDay = now.getDate();
+  const dueSoonBills = state.bills.filter(
+    (b) => !b.paidThisMonth && b.dueDay - todayDay >= -2 && b.dueDay - todayDay <= 5
+  );
+  if (dueSoonBills.length > 0) {
+    const topBill = dueSoonBills[0];
+    const totalBills = dueSoonBills.reduce((s, b) => s + b.amount, 0);
+    signals.push({
+      id: `sig-bill-${topBill.id}`,
+      kind: 'bill_due',
+      urgency: topBill.dueDay <= todayDay ? 'urgent' : 'soon',
+      title: `${dueSoonBills.length} bill(s) due soon (₹${totalBills.toLocaleString('en-IN')})`,
+      detail: `Next: ${topBill.title} on day ${topBill.dueDay}`,
+      actionLabel: 'Open Finance',
+      promptOnTap: `Mark "${topBill.title}" bill paid or review upcoming bills`,
+      targetView: 'finance',
+    });
+  }
+
+  // 4. Pending Monthly Rituals (Standing Instructions)
+  const pendingRituals = state.standingInstructions.filter(
+    (si) => !si.executedThisMonth
+  );
+  if (pendingRituals.length > 0 && now.getDate() <= 15) {
+    const ritualSum = pendingRituals.reduce((s, r) => s + r.amount, 0);
+    signals.push({
+      id: 'sig-rituals',
+      kind: 'ritual_pending',
+      urgency: 'info',
+      title: `${pendingRituals.length} monthly ritual(s) pending (₹${ritualSum.toLocaleString('en-IN')})`,
+      detail: `Next: ${pendingRituals[0].title}`,
+      actionLabel: 'Run Rituals',
+      promptOnTap: `Review and run my pending monthly rituals (${pendingRituals.length})`,
+      targetView: 'finance',
+    });
+  }
+
+  // 5. Birthdays / Events within next 7 days
+  const soonBday = (state.birthdaysEvents ?? []).find((ev) => {
+    const diffDays = Math.ceil(
+      (new Date(`${ev.date}T00:00:00`).getTime() -
+        new Date(`${todayIso}T00:00:00`).getTime()) /
+        86400000
+    );
+    return diffDays >= 0 && diffDays <= 7;
+  });
+  if (soonBday) {
+    signals.push({
+      id: `sig-bday-${soonBday.id}`,
+      kind: 'birthday_soon',
+      urgency: 'soon',
+      title: `Coming up: ${soonBday.name} (${soonBday.date})`,
+      detail: soonBday.giftIdea
+        ? `Gift: ${soonBday.giftIdea} · Budget ₹${soonBday.budgetAmount.toLocaleString('en-IN')}`
+        : `Budget ₹${soonBday.budgetAmount.toLocaleString('en-IN')} · Status: ${soonBday.status}`,
+      actionLabel: 'Plan Gift',
+      promptOnTap: `Help me plan gift & reminder for "${soonBday.name}" on ${soonBday.date}`,
+      targetView: 'life',
+    });
+  }
+
+  return signals.slice(0, 5);
+}
+
+export function getDynamicSuggestedPrompts(
+  state: CadenceState,
+  currentView: ViewId,
+  now = new Date()
+): string[] {
+  const todayIso = toLocalIsoDate(now);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+  const nextEvent = state.calendarReminders
+    .filter((r) => r.date === todayIso)
+    .map((r) => ({ r, startM: parseTimeToMinutes(r.time) ?? 9 * 60 }))
+    .filter((x) => x.startM >= nowMinutes - 15)
+    .sort((a, b) => a.startM - b.startM)[0]?.r;
+
+  const openTasks = state.tasks.filter((t) => t.status === 'Todo');
+  const overdueCount = openTasks.filter(
+    (t) => t.dueDate && t.dueDate < todayIso
+  ).length;
+  const activeProj = state.projects.find((p) => p.status === 'Active');
+  const unpaidBills = state.bills.filter((b) => !b.paidThisMonth);
+  const monthlyExpense = state.transactions
+    .filter((t) => t.type === 'Expense')
+    .reduce((s, t) => s + t.amount, 0);
+
+  const prompts: string[] = [];
+
+  if (nextEvent) {
+    prompts.push(`Prep agenda for "${nextEvent.title}"`);
+  }
+
+  switch (currentView) {
+    case 'calendar':
+      prompts.push(
+        'Check 48h conflicts & free slots',
+        'Work ran late (+45m)',
+        'Schedule 45m focus block today'
+      );
+      break;
+    case 'finance':
+      prompts.push(
+        `Analyze ₹${monthlyExpense.toLocaleString('en-IN')} spending & savings rate`,
+        unpaidBills.length > 0
+          ? `Review ${unpaidBills.length} unpaid bills & monthly rituals`
+          : 'Check Emergency Fund & investment allocation',
+        'Give me my monthly finance report'
+      );
+      break;
+    case 'startups':
+    case 'career':
+      if (activeProj) {
+        prompts.push(`Review blockers & next milestone for ${activeProj.name}`);
+      }
+      prompts.push(
+        overdueCount > 0
+          ? `Clean up ${overdueCount} overdue tasks`
+          : 'What should I consider first?',
+        'Give me a Projects & velocity report'
+      );
+      break;
+    case 'notes':
+      prompts.push(
+        'Turn my latest note into action tasks',
+        'Summarize my pinned notes',
+        'Give me my Executive Assistant Report'
+      );
+      break;
+    case 'vault':
+      prompts.push(
+        'Check documents expiring in 30 days',
+        'Summarize my stored document categories',
+        'Open Finance to review linked bills'
+      );
+      break;
+    default:
+      prompts.push(
+        'Give me my Executive Assistant Report',
+        overdueCount > 0
+          ? `Triage ${overdueCount} overdue tasks`
+          : 'What should I consider first?',
+        'Check 48h conflicts'
+      );
+      break;
+  }
+
+  return Array.from(new Set(prompts)).slice(0, 4);
 }

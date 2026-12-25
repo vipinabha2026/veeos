@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   RiNotification3Line as Bell,
   RiCheckLine as Check,
@@ -9,6 +9,7 @@ import { motion } from 'framer-motion';
 import { useCadence } from '../context/CadenceContext';
 import { getTodayIndianHoliday } from '../data/indianHolidays';
 import type { AppMode, ViewId, Zone } from '../types/cadence';
+import { computeProactiveSignals } from '../utils/aiIntelligence';
 import { zoneToAppMode } from '../utils/zoneFirewall';
 import { PlusIcon, SearchIcon } from './Icons';
 
@@ -147,6 +148,10 @@ export function TopHeader({
   const [notifOpen, setNotifOpen] = useState(false);
   const notifications = state.notifications ?? [];
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const urgentSignal = useMemo(
+    () => computeProactiveSignals(state).find((s) => s.urgency === 'urgent'),
+    [state]
+  );
 
   const handleZoneChange = (zone: Zone) => {
     setActiveZone(zone);
@@ -388,12 +393,19 @@ export function TopHeader({
         <button
           type="button"
           onClick={onOpenAi}
-          className="group inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#C7D2FE] bg-gradient-to-r from-[#EEF2FF] via-[#F5F3FF] to-[#EEF2FF] px-3 py-1.5 text-[12px] font-semibold text-[#4338CA] shadow-[0_1px_2px_rgba(79,70,229,0.08)] transition-all hover:border-[#A5B4FC] hover:from-[#E0E7FF] hover:to-[#EDE9FE] hover:shadow-[0_2px_6px_rgba(79,70,229,0.16)]"
+          title={urgentSignal ? `AI Alert: ${urgentSignal.title}` : 'Open VeeOS Co-Pilot'}
+          className="group relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#C7D2FE] bg-gradient-to-r from-[#EEF2FF] via-[#F5F3FF] to-[#EEF2FF] px-3 py-1.5 text-[12px] font-semibold text-[#4338CA] shadow-[0_1px_2px_rgba(79,70,229,0.08)] transition-all hover:border-[#A5B4FC] hover:from-[#E0E7FF] hover:to-[#EDE9FE] hover:shadow-[0_2px_6px_rgba(79,70,229,0.16)]"
         >
           <span className="text-[15px] leading-none transition-transform duration-150 group-hover:scale-110" aria-hidden="true">
             🪄
           </span>
           <span>Ask AI</span>
+          {urgentSignal && (
+            <span
+              className="h-2 w-2 animate-pulse rounded-full bg-[#EF4444]"
+              aria-label="Urgent AI reminder"
+            />
+          )}
         </button>
 
         <button

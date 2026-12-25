@@ -254,7 +254,37 @@ export function ProjectsWorkspace({
     deleteTask,
     addTaskComment,
     moveTaskToProject,
+    copilotFocusTarget,
+    setCopilotFocusTarget,
   } = useCadence();
+
+  useEffect(() => {
+    if (!copilotFocusTarget) return;
+    if (copilotFocusTarget.kind === 'project') {
+      const targetTitle = copilotFocusTarget.title?.toLowerCase() ?? '';
+      const proj =
+        state.projects.find((p) => p.id === copilotFocusTarget.id) ??
+        (targetTitle
+          ? state.projects.find((p) => p.name.toLowerCase().includes(targetTitle))
+          : undefined);
+      if (proj) {
+        onSelectProject(proj.id);
+      }
+      setCopilotFocusTarget(null);
+    } else if (copilotFocusTarget.kind === 'task') {
+      const targetTitle = copilotFocusTarget.title?.toLowerCase() ?? '';
+      const task =
+        state.tasks.find((t) => t.id === copilotFocusTarget.id) ??
+        (targetTitle
+          ? state.tasks.find((t) => t.title.toLowerCase().includes(targetTitle))
+          : undefined);
+      if (task) {
+        if (task.projectId) onSelectProject(task.projectId);
+        setDetailTask(task);
+      }
+      setCopilotFocusTarget(null);
+    }
+  }, [copilotFocusTarget, state.projects, state.tasks, onSelectProject, setCopilotFocusTarget]);
 
   const boardColumns = useMemo(() => resolveBoardStatuses(state), [state]);
   const defaultActiveBoardId =

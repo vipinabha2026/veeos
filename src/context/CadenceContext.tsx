@@ -271,6 +271,20 @@ interface CadenceContextValue {
     >
   ) => void;
   snoozeTask: (taskId: string, deferToSunday?: boolean) => void;
+  copilotFocusTarget: {
+    kind: 'task' | 'event' | 'project' | 'note';
+    id?: string;
+    title?: string;
+    date?: string;
+  } | null;
+  setCopilotFocusTarget: (
+    target: {
+      kind: 'task' | 'event' | 'project' | 'note';
+      id?: string;
+      title?: string;
+      date?: string;
+    } | null
+  ) => void;
   unsnoozeTask: (taskId: string) => void;
   unsnoozeAllTasks: (taskIds?: string[]) => void;
   shiftOnWorkOverrun: (overrunMinutes?: number) => WorkOverrunShiftPlan;
@@ -1231,6 +1245,12 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
   const lastRemoteSyncAtRef = useRef<string | null>(null);
   const latestStateRef = useRef<CadenceState>(state);
   latestStateRef.current = state;
+  const [copilotFocusTarget, setCopilotFocusTarget] = useState<{
+    kind: 'task' | 'event' | 'project' | 'note';
+    id?: string;
+    title?: string;
+    date?: string;
+  } | null>(null);
   const [activeSpaceId, setActiveSpaceId] = useState<string>(() => {
     const spaces = loadInitialState().spaces;
     try {
@@ -6983,6 +7003,8 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         resetDemoData,
         clearAllData,
         restoreStateSnapshot,
+        copilotFocusTarget,
+        setCopilotFocusTarget,
         importLogsBatch,
         importState,
       }}

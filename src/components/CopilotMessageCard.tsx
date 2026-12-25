@@ -1,6 +1,14 @@
 import { useState, type ReactNode } from 'react';
 import { RiCheckLine, RiFileCopyLine } from 'react-icons/ri';
-import type { CustomSpace, Project, SpaceEntry, ViewId } from '../types/cadence';
+import type {
+  CadenceNote,
+  CalendarReminder,
+  CustomSpace,
+  Project,
+  SpaceEntry,
+  Task,
+  ViewId,
+} from '../types/cadence';
 import type {
   BreakdownTaskDraft,
   ClarificationPromptPayload,
@@ -59,7 +67,91 @@ const HIGHLIGHT_TONE_STYLES: Record<
   },
 };
 
-function renderInlineMarkdown(text: string): ReactNode[] {
+export interface CopilotEntityJumpTarget {
+  kind: 'task' | 'event' | 'project' | 'note';
+  id?: string;
+  title?: string;
+  date?: string;
+}
+
+interface EntityResolverContext {
+  tasks?: Task[];
+  calendarEvents?: CalendarReminder[];
+  projects?: Project[];
+  notes?: CadenceNote[];
+}
+
+function resolveEntityJump(
+  rawTitle: string,
+  ctx: EntityResolverContext
+): { view: ViewId; focusTarget: CopilotEntityJumpTarget } | null {
+  const q = rawTitle.trim().toLowerCase();
+  if (q.length < 3) return null;
+
+  const task =
+    ctx.tasks?.find((t) => t.title.toLowerCase() === q) ??
+    ctx.tasks?.find(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        (t.title.length >= 5 && q.includes(t.title.toLowerCase()))
+    );
+  if (task) {
+    return {
+      view: 'dashboard',
+      focusTarget: { kind: 'task', id: task.id, title: task.title },
+    };
+  }
+
+  const ev =
+    ctx.calendarEvents?.find((e) => e.title.toLowerCase() === q) ??
+    ctx.calendarEvents?.find(
+      (e) =>
+        e.title.toLowerCase().includes(q) ||
+        (e.title.length >= 5 && q.includes(e.title.toLowerCase()))
+    );
+  if (ev) {
+    return {
+      view: 'calendar',
+      focusTarget: { kind: 'event', id: ev.id, title: ev.title, date: ev.date },
+    };
+  }
+
+  const proj =
+    ctx.projects?.find((p) => p.name.toLowerCase() === q) ??
+    ctx.projects?.find(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        (p.name.length >= 4 && q.includes(p.name.toLowerCase()))
+    );
+  if (proj) {
+    return {
+      view: proj.zone === 'Work' ? 'dashboard' : 'startups',
+      focusTarget: { kind: 'project', id: proj.id, title: proj.name },
+    };
+  }
+
+  const note =
+    ctx.notes?.find((n) => n.title.toLowerCase() === q) ??
+    ctx.notes?.find(
+      (n) =>
+        n.title.length >= 4 &&
+        (n.title.toLowerCase().includes(q) || q.includes(n.title.toLowerCase()))
+    );
+  if (note) {
+    return {
+      view: 'notes',
+      focusTarget: { kind: 'note', id: note.id, title: note.title },
+    };
+  }
+
+  return null;
+}
+
+function renderInlineMarkdown(
+  text: string,
+  entityCtx?: EntityResolverContext,
+  onJumpEntity?: (view: ViewId, spaceId?: string, focusTarget?: CopilotEntityJumpTarget) => void
+): ReactNode[] {
   const parts: ReactNode[] = [];
   const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\((https?:\/\/[^)]+)\))/g;
   let lastIdx = 0;
@@ -72,11 +164,27 @@ function renderInlineMarkdown(text: string): ReactNode[] {
     }
     const token = match[0];
     if (token.startsWith('**') && token.endsWith('**')) {
-      parts.push(
-        <strong key={key++} className="font-semibold text-[#0F172A]">
-          {token.slice(2, -2)}
-        </strong>
-      );
+      const inner = token.slice(2, -2);
+      const jump = entityCtx && onJumpEntity ? resolveEntityJump(inner, entityCtx) : null;
+      if (jump && onJumpEntity) {
+        parts.push(
+          <button
+            key={key++}
+            type="button"
+            onClick={() => onJumpEntity(jump.view, undefined, jump.focusTarget)}
+            title={`Open ${jump.focusTarget.kind}: ${inner}`}
+            className="inline font-semibold text-[#0F172A] underline decoration-[#4F46E5]/35 decoration-dotted underline-offset-2 transition-colors hover:text-[#4F46E5] hover:decoration-[#4F46E5]"
+          >
+            {inner}
+          </button>
+        );
+      } else {
+        parts.push(
+          <strong key={key++} className="font-semibold text-[#0F172A]">
+            {inner}
+          </strong>
+        );
+      }
     } else if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(
         <code
@@ -137,7 +245,11 @@ function isTableSeparator(line: string): boolean {
   return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(trimmed);
 }
 
-function renderFormattedReply(raw: string): ReactNode {
+function renderFormattedReply(
+  raw: string,
+  entityCtx?: EntityResolverContext,
+  onJumpEntity?: (view: ViewId, spaceId?: string, focusTarget?: CopilotEntityJumpTarget) => void
+): ReactNode {
   const lines = raw.replace(/\r\n/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -205,7 +317,7 @@ function renderFormattedReply(raw: string): ReactNode {
                     key={hIdx}
                     className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-[#475569] whitespace-nowrap"
                   >
-                    {renderInlineMarkdown(h)}
+                    {renderInlineMarkdown(h, entityCtx, onJumpEntity)}
                   </th>
                 ))}
               </tr>
@@ -218,7 +330,7 @@ function renderFormattedReply(raw: string): ReactNode {
                       key={cIdx}
                       className="px-3 py-2 text-[#1E293B] tabular-nums"
                     >
-                      {renderInlineMarkdown(row[cIdx] ?? '')}
+                      {renderInlineMarkdown(row[cIdx] ?? '', entityCtx, onJumpEntity)}
                     </td>
                   ))}
                 </tr>
@@ -243,7 +355,7 @@ function renderFormattedReply(raw: string): ReactNode {
           key={`h-${i}`}
           className="mt-3 mb-1 text-[13.5px] font-semibold tracking-[-0.01em] text-[#0F172A] first:mt-0"
         >
-          {renderInlineMarkdown(headingMatch[2])}
+          {renderInlineMarkdown(headingMatch[2], entityCtx, onJumpEntity)}
         </h4>
       );
       i++;
@@ -264,7 +376,7 @@ function renderFormattedReply(raw: string): ReactNode {
               className="flex items-start gap-2.5 text-[13.5px] leading-[1.6] text-[#334155] tabular-nums"
             >
               <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#94A3B8]" />
-              <span className="min-w-0 flex-1">{renderInlineMarkdown(item)}</span>
+              <span className="min-w-0 flex-1">{renderInlineMarkdown(item, entityCtx, onJumpEntity)}</span>
             </li>
           ))}
         </ul>
@@ -288,7 +400,7 @@ function renderFormattedReply(raw: string): ReactNode {
               <span className="mt-[1px] min-w-[18px] shrink-0 text-[12px] font-semibold text-[#64748B]">
                 {idx + 1}.
               </span>
-              <span className="min-w-0 flex-1">{renderInlineMarkdown(item)}</span>
+              <span className="min-w-0 flex-1">{renderInlineMarkdown(item, entityCtx, onJumpEntity)}</span>
             </li>
           ))}
         </ol>
@@ -302,7 +414,7 @@ function renderFormattedReply(raw: string): ReactNode {
           key={`bq-${i}`}
           className="my-2 border-l-2 border-[#6366F1] bg-[#F8FAFC] py-1.5 pr-3 pl-3 text-[13px] leading-[1.55] text-[#334155]"
         >
-          {renderInlineMarkdown(trimmed.slice(2))}
+          {renderInlineMarkdown(trimmed.slice(2), entityCtx, onJumpEntity)}
         </blockquote>
       );
       i++;
@@ -324,7 +436,7 @@ function renderFormattedReply(raw: string): ReactNode {
         key={`p-${i}`}
         className="text-[13.5px] leading-[1.65] text-[#334155] tabular-nums [&:not(:first-child)]:mt-2"
       >
-        {renderInlineMarkdown(paraLines.join(' '))}
+        {renderInlineMarkdown(paraLines.join(' '), entityCtx, onJumpEntity)}
       </p>
     );
   }
@@ -358,8 +470,15 @@ interface CopilotMessageCardProps {
   spaces?: CustomSpace[];
   spaceEntries?: SpaceEntry[];
   projects?: Project[];
+  tasks?: Task[];
+  calendarEvents?: CalendarReminder[];
+  notes?: CadenceNote[];
   googleCalendarConnected?: boolean;
-  onJumpToView: (view: ViewId, spaceId?: string) => void;
+  onJumpToView: (
+    view: ViewId,
+    spaceId?: string,
+    focusTarget?: CopilotEntityJumpTarget
+  ) => void;
   onStageHighlightAction: (hl: CopilotHighlightItem) => void;
   onUpdateDiffs: (proposalId: string, nextDiffs: ProposedDiffRow[]) => void;
   onApplyProposal: (proposalId: string) => void;
@@ -408,6 +527,9 @@ export function CopilotMessageCard({
   spaces,
   spaceEntries,
   projects,
+  tasks,
+  calendarEvents,
+  notes,
   googleCalendarConnected,
   onJumpToView,
   onStageHighlightAction,
@@ -527,7 +649,11 @@ export function CopilotMessageCard({
       )}
 
       <div className={hasSubsections ? 'mb-3.5' : ''}>
-        {renderFormattedReply(resolvedReply)}
+        {renderFormattedReply(
+          resolvedReply,
+          { tasks, calendarEvents, projects, notes },
+          onJumpToView
+        )}
       </div>
 
       {errorDetail && (
@@ -562,6 +688,28 @@ export function CopilotMessageCard({
               HIGHLIGHT_TONE_STYLES.violet;
             const { view: targetView, spaceId: targetSpaceId } =
               resolveHighlightTarget(hl, spaces, spaceEntries);
+            const matchedEntity = resolveEntityJump(hl.title ?? '', {
+              tasks,
+              calendarEvents,
+              projects,
+              notes,
+            });
+            const effectiveFocus: CopilotEntityJumpTarget | undefined =
+              hl.proposedAction?.taskId
+                ? { kind: 'task', id: hl.proposedAction.taskId, title: hl.title }
+                : hl.proposedAction?.reminderId
+                  ? {
+                      kind: 'event',
+                      id: hl.proposedAction.reminderId,
+                      title: hl.title,
+                      date: hl.proposedAction.date,
+                    }
+                  : hl.proposedAction?.projectId
+                    ? { kind: 'project', id: hl.proposedAction.projectId, title: hl.title }
+                    : hl.proposedAction?.noteId
+                      ? { kind: 'note', id: hl.proposedAction.noteId, title: hl.title }
+                      : matchedEntity?.focusTarget;
+            const effectiveView = matchedEntity?.view ?? targetView;
             const { value, subtext } = extractHighlightMetric(hl.meta);
             const badgeLabel = hl.label?.trim() || 'Item';
 
@@ -570,11 +718,13 @@ export function CopilotMessageCard({
                 key={`${messageId}-hl-${idx}`}
                 role="button"
                 tabIndex={0}
-                onClick={() => onJumpToView(targetView, targetSpaceId)}
+                onClick={() =>
+                  onJumpToView(effectiveView, targetSpaceId, effectiveFocus)
+                }
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    onJumpToView(targetView, targetSpaceId);
+                    onJumpToView(effectiveView, targetSpaceId, effectiveFocus);
                   }
                 }}
                 className="group cursor-pointer rounded-xl border border-[#E5E7EB] bg-[#FAFAFC] px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all hover:border-[#D1D5DB] hover:bg-white focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/20"

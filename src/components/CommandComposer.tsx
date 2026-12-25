@@ -130,6 +130,7 @@ interface CommandComposerProps {
   attachedFiles?: CopilotFileAttachment[];
   onAttachFiles?: (files: CopilotFileAttachment[]) => void;
   onRemoveFile?: (fileId: string) => void;
+  suggestedPrompts?: string[];
   onSend: (prompt: string) => void;
 }
 
@@ -207,6 +208,7 @@ export function CommandComposer({
   attachedFiles = [],
   onAttachFiles,
   onRemoveFile,
+  suggestedPrompts,
   onSend,
 }: CommandComposerProps) {
   const [menuMode, setMenuMode] = useState<'none' | 'slash' | 'mention'>('none');
@@ -219,8 +221,11 @@ export function CommandComposer({
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
 
   const contextChips = useMemo(
-    () => getContextChipsForView(currentView),
-    [currentView]
+    () =>
+      suggestedPrompts && suggestedPrompts.length > 0
+        ? suggestedPrompts
+        : getContextChipsForView(currentView),
+    [suggestedPrompts, currentView]
   );
 
   const filteredSlash = useMemo(() => {

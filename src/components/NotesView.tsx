@@ -514,6 +514,8 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
     connectGoogleCalendarOAuth,
     googleAccessToken,
     addTask,
+    copilotFocusTarget,
+    setCopilotFocusTarget,
   } = useCadence();
 
   const isPartner = state.partnerMode;
@@ -544,6 +546,20 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
   const [selectedNoteId, setSelectedNoteId] = useState<string>(
     state.notes[0]?.id ?? ''
   );
+
+  useEffect(() => {
+    if (!copilotFocusTarget || copilotFocusTarget.kind !== 'note') return;
+    const targetTitle = copilotFocusTarget.title?.toLowerCase() ?? '';
+    const match =
+      state.notes.find((n) => n.id === copilotFocusTarget.id) ??
+      (targetTitle
+        ? state.notes.find((n) => n.title.toLowerCase().includes(targetTitle))
+        : undefined);
+    if (match) {
+      setSelectedNoteId(match.id);
+    }
+    setCopilotFocusTarget(null);
+  }, [copilotFocusTarget, state.notes, setCopilotFocusTarget]);
   const [editorMode, setEditorMode] = useState<'write' | 'preview'>('preview');
   const [focusZen, setFocusZen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);

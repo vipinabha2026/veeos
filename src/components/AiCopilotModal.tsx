@@ -46,6 +46,8 @@ import {
   buildAiSystemContext,
   checkScheduleConflictsAndBuffers,
   classifyCaptureCrossZone,
+  computeProactiveSignals,
+  getDynamicSuggestedPrompts,
   minutesToHHMM,
   parseTimeToMinutes,
   planWorkOverrunShift,
@@ -70,7 +72,10 @@ import {
 } from '../utils/zoneFirewall';
 import { MODE_ALLOWED_VIEWS } from './TopHeader';
 import { CommandComposer } from './CommandComposer';
-import { CopilotMessageCard } from './CopilotMessageCard';
+import {
+  CopilotMessageCard,
+  type CopilotEntityJumpTarget,
+} from './CopilotMessageCard';
 import {
   BoltIcon,
   CheckIcon,
@@ -326,6 +331,7 @@ export function AiCopilotModal({
     addBrainDump,
     assignBrainDumpToTask,
     deleteBrainDump,
+    setCopilotFocusTarget,
   } = useCadence();
 
   const [layoutMode, setLayoutMode] = useState<CopilotLayoutMode>(() => {
@@ -458,6 +464,16 @@ export function AiCopilotModal({
   const isRecovery = state.burnout.recoveryModeActive;
   const pageTitle = VIEW_DISPLAY_NAMES[currentView] ?? 'Home';
 
+  const proactiveSignals = useMemo(
+    () => computeProactiveSignals(state),
+    [state]
+  );
+  const dynamicSuggestedPrompts = useMemo(
+    () => getDynamicSuggestedPrompts(state, currentView),
+    [state, currentView]
+  );
+  const [radarDismissed, setRadarDismissed] = useState(false);
+
   useEffect(() => {
     if (open) {
       endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -516,7 +532,14 @@ export function AiCopilotModal({
 
   if (!open) return null;
 
-  const jumpTo = (view: ViewId, spaceId?: string) => {
+  const jumpTo = (
+    view: ViewId,
+    spaceId?: string,
+    focusTarget?: CopilotEntityJumpTarget
+  ) => {
+    if (focusTarget) {
+      setCopilotFocusTarget(focusTarget);
+    }
     if (view === 'spaces' && spaceId) {
       setActiveSpaceId(spaceId);
     }
@@ -6786,6 +6809,81 @@ ${JSON.stringify(workspaceSnapshot)}`;
                   layoutMode !== 'compact' ? 'mx-auto w-full max-w-3xl' : ''
                 }`}
               >
+                {/* Live AI Intelligence Radar */}
+                {!radarDismissed && proactiveSignals.length > 0 && (
+                  <div className="rounded-2xl border border-[#E5E7EB] bg-white p-3 shadow-[0_2px_8px_rgba(15,23,42,0.04)]">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-[#4F46E5]" />
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4F46E5]">
+                          Live Intelligence Radar ({proactiveSignals.length})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setRadarDismissed(true)}
+                        className="text-[11px] text-[#94A3B8] hover:text-[#475569]"
+                      >
+                        Hide
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {proactiveSignals.slice(0, 3).map((sig) => (
+                        <div
+                          key={sig.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F1F5F9] bg-[#FAFAFC] px-3 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                  sig.urgency === 'urgent'
+                                    ? 'bg-[#EF4444]'
+                                    : sig.urgency === 'soon'
+                                      ? 'bg-[#F59E0B]'
+                                      : 'bg-[#10B981]'
+                                }`}
+                              />
+                              <span className="truncate text-[12px] font-semibold text-[#0F172A]">
+                                {sig.title}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-[11px] text-[#64748B]">
+                              {sig.detail}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {sig.completeTaskId && (
+                              <button
+                                type="button"
+                                onClick={() => toggleTask(sig.completeTaskId!)}
+                                className="rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] px-2 py-1 text-[10.5px] font-semibold text-[#15803D] hover:bg-[#DCFCE7]"
+                              >
+                                Complete
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                jumpTo(sig.targetView, undefined, sig.focusTarget)
+                              }
+                              className="rounded-lg border border-[#E5E7EB] bg-white px-2 py-1 text-[10.5px] font-medium text-[#334155] hover:bg-[#F8FAFC]"
+                            >
+                              {sig.actionLabel}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void sendPrompt(sig.promptOnTap)}
+                              className="rounded-lg bg-[#EEF2FF] px-2 py-1 text-[10.5px] font-semibold text-[#4F46E5] hover:bg-[#E0E7FF]"
+                            >
+                              Ask AI
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
           {!state.geminiApiKey && (
             <form
               onSubmit={(e) => {
@@ -6854,14 +6952,14 @@ ${JSON.stringify(workspaceSnapshot)}`;
                       <div className="rounded-2xl rounded-br-sm border border-[#E2E4E9] bg-[#ECEEF2] px-4 py-2.5 text-[13.5px] leading-[1.5] text-[#111827] shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
                         <p className="whitespace-pre-wrap">{m.text}</p>
                       </div>
-                      <span className="text-[10px] tabular-nums text-slate-400 px-1">
-                        {new Date(
-                          (m as { createdAt?: string }).createdAt ?? Date.now()
-                        ).toLocaleTimeString('en-IN', {
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        })}
-                      </span>
+                      {m.createdAt && (
+                        <span className="px-1 text-[10px] text-slate-400 tabular-nums">
+                          {new Date(m.createdAt).toLocaleTimeString('en-IN', {
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      )}
                     </div>
                   ) : (
                     <CopilotMessageCard
@@ -6880,9 +6978,16 @@ ${JSON.stringify(workspaceSnapshot)}`;
                       spaces={state.spaces}
                       spaceEntries={state.spaceEntries}
                       projects={state.projects}
+                      tasks={state.tasks}
+                      calendarEvents={state.calendarReminders}
+                      notes={state.notes}
                       googleCalendarConnected={Boolean(googleAccessToken)}
-                      onJumpToView={(view, spaceId) =>
-                        jumpTo(view, spaceId ?? linkedProposal?.targetSpaceId)
+                      onJumpToView={(view, spaceId, focusTarget) =>
+                        jumpTo(
+                          view,
+                          spaceId ?? linkedProposal?.targetSpaceId,
+                          focusTarget
+                        )
                       }
                       onStageHighlightAction={handleStageHighlightAction}
                       onUpdateDiffs={handleUpdateProposalDiffs}
@@ -6956,6 +7061,7 @@ ${JSON.stringify(workspaceSnapshot)}`;
                 onRemoveFile={(id) =>
                   setAttachedFiles((prev) => prev.filter((x) => x.id !== id))
                 }
+                suggestedPrompts={dynamicSuggestedPrompts}
                 onSend={sendPrompt}
               />
             </div>

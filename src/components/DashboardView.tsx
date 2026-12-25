@@ -112,6 +112,8 @@ export function DashboardView({
     permanentlyDeleteTask,
     addBrainDump,
     deleteBrainDump,
+    copilotFocusTarget,
+    setCopilotFocusTarget,
     toggleHabit,
     toggleGroceryItem,
     addWishlistItem,
@@ -126,6 +128,20 @@ export function DashboardView({
     addUpcomingEvent,
     deleteUpcomingEvent,
   } = useCadence();
+
+  useEffect(() => {
+    if (!copilotFocusTarget || copilotFocusTarget.kind !== 'task') return;
+    const targetTitle = copilotFocusTarget.title?.toLowerCase() ?? '';
+    const match =
+      state.tasks.find((t) => t.id === copilotFocusTarget.id) ??
+      (targetTitle
+        ? state.tasks.find((t) => t.title.toLowerCase().includes(targetTitle))
+        : undefined);
+    if (match) {
+      setDetailTask(match);
+    }
+    setCopilotFocusTarget(null);
+  }, [copilotFocusTarget, state.tasks, setCopilotFocusTarget]);
 
   const [anchorModalOpen, setAnchorModalOpen] = useState(false);
   const [newAnchorTitle, setNewAnchorTitle] = useState('');

@@ -96,6 +96,13 @@ export function VaultView() {
   const [driveSyncError, setDriveSyncError] = useState<string | null>(null);
   const hasPulledSheetRef = useRef<string | null>(null);
 
+  const persistCredentials = async (nextList: VaultCredential[], pin: string) => {
+    setDecryptedCreds(nextList);
+    const payload = await encryptJsonWithPin(nextList, pin);
+    const pinHash = await hashVaultPin(pin);
+    setEncryptedVaultData(payload, pinHash);
+  };
+
   const runDriveVaultSync = async (overrideCreds?: VaultCredential[]) => {
     if (!googleAccessToken) return;
     setDriveSyncStatus('syncing');
@@ -444,13 +451,6 @@ export function VaultView() {
     if (next.length === 4) {
       void attemptUnlock(next);
     }
-  };
-
-  const persistCredentials = async (nextList: VaultCredential[], pin: string) => {
-    setDecryptedCreds(nextList);
-    const payload = await encryptJsonWithPin(nextList, pin);
-    const pinHash = await hashVaultPin(pin);
-    setEncryptedVaultData(payload, pinHash);
   };
 
   const handleChangePin = async (e: React.FormEvent) => {

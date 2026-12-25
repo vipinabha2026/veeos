@@ -317,6 +317,8 @@ export function CalendarView() {
     updateCalendarReminder,
     deleteCalendarReminder,
     toggleReminderGoogleSync,
+    copilotFocusTarget,
+    setCopilotFocusTarget,
   } = useCadence();
 
   const isPartner = state.partnerMode;
@@ -950,6 +952,31 @@ export function CalendarView() {
     setComposerSlot(null);
     setDrawerOpen(true);
   };
+
+  useEffect(() => {
+    if (!copilotFocusTarget || copilotFocusTarget.kind !== 'event') return;
+    const targetTitle = copilotFocusTarget.title?.toLowerCase() ?? '';
+    const match =
+      visibleEvents.find(
+        (e) =>
+          e.id === copilotFocusTarget.id ||
+          e.reminderId === copilotFocusTarget.id
+      ) ??
+      (targetTitle
+        ? visibleEvents.find((e) => e.title.toLowerCase().includes(targetTitle))
+        : undefined);
+    if (match) {
+      setSelectedDate(match.date);
+      if (match.reminderId) {
+        openEditDrawer(match);
+      } else {
+        setInspectedEventId(match.id);
+      }
+    } else if (copilotFocusTarget.date) {
+      setSelectedDate(copilotFocusTarget.date);
+    }
+    setCopilotFocusTarget(null);
+  }, [copilotFocusTarget, visibleEvents, setCopilotFocusTarget]);
 
   const openCreateDrawer = (dateOverride?: string) => {
     setEditingReminderId(null);
