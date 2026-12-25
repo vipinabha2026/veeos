@@ -18,7 +18,6 @@ import {
 } from 'react-icons/ri';
 import { useCadence } from '../context/CadenceContext';
 import type {
-  CadenceState,
   VaultCredential,
   VaultDocument,
   VaultDocumentCategory,
@@ -29,9 +28,9 @@ import {
   hashVaultPin,
 } from '../utils/cryptoVault';
 import {
-  fetchEncryptedVaultFromDrive,
   getDriveFolderUrl,
-  syncEncryptedVaultToDrive,
+  pullVaultFromSingleGoogleSheet,
+  syncVaultToSingleGoogleSheet,
 } from '../utils/googleDriveSync';
 import { BrandLogo } from './BrandLogo';
 import { ShieldIcon } from './Icons';
@@ -95,25 +94,34 @@ export function VaultView() {
   );
   const [driveSheetUrl, setDriveSheetUrl] = useState<string | undefined>(undefined);
   const [driveSyncError, setDriveSyncError] = useState<string | null>(null);
-  const hasFetchedDriveRef = useRef<string | null>(null);
+  const hasPulledSheetRef = useRef<string | null>(null);
 
-  const runDriveVaultSync = async () => {
+  const runDriveVaultSync = async (overrideCreds?: VaultCredential[]) => {
     if (!googleAccessToken) return;
     setDriveSyncStatus('syncing');
     setDriveSyncError(null);
     try {
-      const res = await syncEncryptedVaultToDrive({
+      const credsToPush = unlocked ? (overrideCreds ?? decryptedCreds) : undefined;
+      const res = await syncVaultToSingleGoogleSheet({
         accessToken: googleAccessToken,
         folderId: driveFolderId ?? state.googleCalendarConfig?.driveFolderId,
-        vaultPinHash: state.vaultPinHash,
-        encryptedVaultCredentials: state.encryptedVaultCredentials,
+        credentials: credsToPush?.map((c) => ({
+          id: c.id,
+          platform: c.service,
+          category: c.category,
+          username: c.username,
+          password: c.password,
+          url: c.url,
+          notes: c.notes,
+        })),
         vaultDocs: state.vaultDocs.map((d) => ({
           id: d.id,
           title: d.title,
           category: d.category,
-          expiryOrRenewal: d.expiryOrRenewal,
-          driveFileId: d.driveFileId,
+          fileName: d.fileName,
           driveWebViewLink: d.driveWebViewLink,
+          expiryOrRenewal: d.expiryOrRenewal,
+          notes: d.notes,
         })),
       });
       setDriveFolderId(res.folderId);
@@ -125,52 +133,118 @@ export function VaultView() {
     }
   };
 
-  // Auto-fetch encrypted Vault backup from Google Drive when connected on a new device/session
-  useEffect(() => {
+  const pullTwoWayFromGoogleSheet = async () => {
     if (!googleAccessToken) return;
-    if (hasFetchedDriveRef.current === googleAccessToken) return;
-    hasFetchedDriveRef.current = googleAccessToken;
-    let cancelled = false;
-
-    void fetchEncryptedVaultFromDrive({
-      accessToken: googleAccessToken,
-      folderId: driveFolderId ?? state.googleCalendarConfig?.driveFolderId,
-    })
-      .then((res) => {
-        if (cancelled) return;
-        setDriveFolderId(res.folderId);
-        if (
-          res.backup?.encryptedVaultCredentials &&
-          !state.encryptedVaultCredentials &&
-          state.vaultCredentials.length === 0
-        ) {
-          setEncryptedVaultData(
-            res.backup.encryptedVaultCredentials as NonNullable<
-              CadenceState['encryptedVaultCredentials']
-            >,
-            res.backup.vaultPinHash
-          );
-        }
-        setDriveSyncStatus('synced');
-      })
-      .catch(() => {
-        // Silent background check
+    setDriveSyncStatus('syncing');
+    setDriveSyncError(null);
+    try {
+      const pulled = await pullVaultFromSingleGoogleSheet({
+        accessToken: googleAccessToken,
+        folderId: driveFolderId ?? state.googleCalendarConfig?.driveFolderId,
       });
+      setDriveFolderId(pulled.folderId);
+      if (pulled.sheetUrl) setDriveSheetUrl(pulled.sheetUrl);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [googleAccessToken]);
+      let nextCredsForPush: VaultCredential[] | undefined;
+      if (unlocked && sessionPin && pulled.credentials.length > 0) {
+        const mergedMap = new Map<string, VaultCredential>();
+        for (const c of decryptedCreds) {
+          mergedMap.set(c.id, c);
+        }
+        let changed = false;
+        for (const row of pulled.credentials) {
+          const existing =
+            mergedMap.get(row.id) ??
+            Array.from(mergedMap.values()).find(
+              (c) =>
+                c.service.toLowerCase() === row.platform.toLowerCase() &&
+                c.username.toLowerCase() === row.username.toLowerCase()
+            );
+          if (!existing) {
+            const created: VaultCredential = {
+              id: row.id,
+              service: row.platform,
+              category: row.category,
+              username: row.username,
+              password: row.password,
+              url: row.url,
+              notes: row.notes,
+              updatedAt: new Date().toISOString().slice(0, 10),
+            };
+            mergedMap.set(created.id, created);
+            changed = true;
+          } else if (
+            existing.password !== row.password ||
+            existing.username !== row.username ||
+            existing.service !== row.platform
+          ) {
+            mergedMap.set(existing.id, {
+              ...existing,
+              service: row.platform,
+              category: row.category,
+              username: row.username,
+              password: row.password,
+              url: row.url ?? existing.url,
+              notes: row.notes ?? existing.notes,
+              updatedAt: new Date().toISOString().slice(0, 10),
+            });
+            changed = true;
+          }
+        }
+        if (changed) {
+          const mergedList = Array.from(mergedMap.values());
+          await persistCredentials(mergedList, sessionPin);
+          nextCredsForPush = mergedList;
+        }
+      }
 
-  // Real-time debounced auto-sync to Google Drive whenever Vault credentials or docs change
+      if (pulled.documents.length > 0) {
+        for (const docRow of pulled.documents) {
+          const exists = state.vaultDocs.some(
+            (d) =>
+              d.id === docRow.id ||
+              d.title.toLowerCase() === docRow.title.toLowerCase()
+          );
+          if (!exists) {
+            addVaultDoc({
+              title: docRow.title,
+              category: docRow.category as VaultDocumentCategory,
+              holder: 'Self',
+              refNumber: '',
+              fileName: docRow.fileName,
+              driveWebViewLink: docRow.driveWebViewLink,
+              expiryOrRenewal: docRow.expiryOrRenewal ?? '',
+              notes: docRow.notes ?? '',
+            });
+          }
+        }
+      }
+
+      await runDriveVaultSync(nextCredsForPush);
+    } catch (err) {
+      setDriveSyncStatus('error');
+      setDriveSyncError(err instanceof Error ? err.message : 'Sheet sync failed');
+    }
+  };
+
+  // Two-way pull when Vault is unlocked or Google Drive connects
+  useEffect(() => {
+    if (!googleAccessToken || !unlocked) return;
+    const key = `${googleAccessToken}:${unlocked}`;
+    if (hasPulledSheetRef.current === key) return;
+    hasPulledSheetRef.current = key;
+    void pullTwoWayFromGoogleSheet();
+  }, [googleAccessToken, unlocked]);
+
+  // Real-time debounced push to the single VeeOS_Vault Google Sheet whenever credentials or docs change
   useEffect(() => {
     if (!googleAccessToken) return;
-    if (!state.encryptedVaultCredentials && state.vaultDocs.length === 0) return;
+    if (!unlocked && state.vaultDocs.length === 0) return;
     const timer = setTimeout(() => {
       void runDriveVaultSync();
     }, 1200);
     return () => clearTimeout(timer);
-  }, [googleAccessToken, state.encryptedVaultCredentials, state.vaultDocs]);
+  }, [googleAccessToken, unlocked, decryptedCreds, state.vaultDocs]);
 
   const [activeTab, setActiveTab] = useState<'credentials' | 'documents'>(
     isPartner ? 'documents' : 'credentials'
@@ -846,14 +920,14 @@ export function VaultView() {
           {googleAccessToken && (
             <button
               type="button"
-              onClick={() => void runDriveVaultSync()}
+              onClick={() => void pullTwoWayFromGoogleSheet()}
               disabled={driveSyncStatus === 'syncing'}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#18181B] transition-colors hover:bg-[#F9FAFB] disabled:opacity-50"
             >
               <RiRefreshLine
                 className={`h-3.5 w-3.5 text-[#4F46E5] ${driveSyncStatus === 'syncing' ? 'animate-spin' : ''}`}
               />
-              <span>Sync Drive</span>
+              <span>2-Way Sync Sheet</span>
             </button>
           )}
           <button

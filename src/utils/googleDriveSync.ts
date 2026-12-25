@@ -295,23 +295,69 @@ export async function resolveFileWithCache(params: {
   }
 }
 
-const VAULT_SYNC_FILENAME = 'VeeOS_Vault_Sync.json';
-const VAULT_INDEX_SHEET_NAME = 'VeeOS_Vault_Documents_Index';
+const VAULT_SHEET_NAME = 'VeeOS_Vault';
+const LEGACY_VAULT_SHEET_NAME = 'VeeOS_Vault_Documents_Index';
 
-export interface DriveVaultBackupPayload {
-  version: 1;
-  updatedAt: string;
-  vaultPinHash?: string;
-  encryptedVaultCredentials?: unknown;
-  vaultDocsCount: number;
-  vaultDocsSummary: Array<{
-    id: string;
-    title: string;
-    category: string;
-    expiryOrRenewal?: string;
-    driveFileId?: string;
-    driveWebViewLink?: string;
-  }>;
+export interface SheetVaultCredentialRow {
+  id: string;
+  platform: string;
+  category: string;
+  username: string;
+  password: string;
+  url?: string;
+  notes?: string;
+}
+
+export interface SheetVaultDocumentRow {
+  id: string;
+  title: string;
+  category: string;
+  fileName?: string;
+  driveWebViewLink?: string;
+  expiryOrRenewal?: string;
+  notes?: string;
+}
+
+function parseCsvRows(csvText: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < csvText.length; i++) {
+    const ch = csvText[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (csvText[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r') {
+      // skip CR
+    } else if (ch === '\n') {
+      row.push(cell);
+      if (row.some((c) => c.trim() !== '')) rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    if (row.some((c) => c.trim() !== '')) rows.push(row);
+  }
+  return rows;
 }
 
 async function findDriveFileInFolder(
@@ -323,7 +369,7 @@ async function findDriveFileInFolder(
     `name='${exactName.replace(/'/g, "\\'")}' and '${folderId}' in parents and trashed=false`
   );
   const resp = await fetch(
-    `${DRIVE_FILES_API}?q=${q}&fields=files(id,name,webViewLink)&spaces=drive`,
+    `${DRIVE_FILES_API}?q=${q}&fields=files(id,name,webViewLink)&orderBy=modifiedTime desc&spaces=drive`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
   if (!resp.ok) return null;
@@ -333,158 +379,261 @@ async function findDriveFileInFolder(
   return data.files?.[0] ?? null;
 }
 
-async function upsertDriveTextFile(params: {
-  accessToken: string;
-  folderId: string;
-  fileName: string;
-  content: string;
-  contentMimeType: string;
-  targetGoogleMimeType?: string;
-}): Promise<{ id: string; webViewLink?: string }> {
-  const existing = await findDriveFileInFolder(
-    params.accessToken,
-    params.folderId,
-    params.fileName
-  );
-
-  if (existing) {
-    const resp = await fetch(
-      `${DRIVE_UPLOAD_API}/${encodeURIComponent(existing.id)}?uploadType=media&fields=id,webViewLink`,
-      {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${params.accessToken}`,
-          'Content-Type': params.contentMimeType,
-        },
-        body: params.content,
-      }
-    );
-    if (!resp.ok) {
-      throw new Error(await parseDriveError(resp, `Failed to update ${params.fileName} on Drive`));
-    }
-    return (await resp.json()) as { id: string; webViewLink?: string };
-  }
-
-  const boundary = `veeos_vault_${Date.now().toString(36)}`;
-  const metadata = JSON.stringify({
-    name: params.fileName,
-    mimeType: params.targetGoogleMimeType ?? params.contentMimeType,
-    parents: [params.folderId],
-  });
-  const body = new Blob(
-    [
-      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
-      metadata,
-      `\r\n--${boundary}\r\nContent-Type: ${params.contentMimeType}\r\n\r\n`,
-      params.content,
-      `\r\n--${boundary}--`,
-    ],
-    { type: `multipart/related; boundary=${boundary}` }
-  );
-
-  const resp = await fetch(
-    `${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,webViewLink`,
-    {
-      method: 'POST',
+async function findOrReuseVaultSheet(
+  accessToken: string,
+  folderId: string
+): Promise<{ id: string; webViewLink?: string } | null> {
+  const primary = await findDriveFileInFolder(accessToken, folderId, VAULT_SHEET_NAME);
+  if (primary) return primary;
+  const legacy = await findDriveFileInFolder(accessToken, folderId, LEGACY_VAULT_SHEET_NAME);
+  if (legacy) {
+    // Rename legacy sheet to VeeOS_Vault so there is only ever ONE sheet
+    await fetch(`${DRIVE_FILES_API}/${encodeURIComponent(legacy.id)}?fields=id,webViewLink`, {
+      method: 'PATCH',
       headers: {
-        Authorization: `Bearer ${params.accessToken}`,
-        'Content-Type': `multipart/related; boundary=${boundary}`,
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
       },
-      body,
-    }
-  );
-  if (!resp.ok) {
-    throw new Error(await parseDriveError(resp, `Failed to create ${params.fileName} on Drive`));
+      body: JSON.stringify({ name: VAULT_SHEET_NAME }),
+    }).catch(() => {});
+    return legacy;
   }
-  return (await resp.json()) as { id: string; webViewLink?: string };
+  return null;
 }
 
-export async function syncEncryptedVaultToDrive(params: {
+let vaultSheetSyncLock: Promise<unknown> | null = null;
+
+export async function syncVaultToSingleGoogleSheet(params: {
   accessToken: string;
   folderId?: string;
-  vaultPinHash?: string;
-  encryptedVaultCredentials?: unknown;
-  vaultDocs: DriveVaultBackupPayload['vaultDocsSummary'];
+  credentials?: SheetVaultCredentialRow[];
+  vaultDocs: SheetVaultDocumentRow[];
 }): Promise<{
   folderId: string;
-  syncFileId: string;
+  sheetId: string;
   sheetUrl?: string;
   updatedAt: string;
 }> {
-  const folderId = await ensureVeeOSDriveFolder(params.accessToken, params.folderId);
-  const updatedAt = new Date().toISOString();
+  const run = async () => {
+    const folderId = await ensureVeeOSDriveFolder(params.accessToken, params.folderId);
+    const updatedAt = new Date().toISOString();
 
-  const payload: DriveVaultBackupPayload = {
-    version: 1,
-    updatedAt,
-    vaultPinHash: params.vaultPinHash,
-    encryptedVaultCredentials: params.encryptedVaultCredentials,
-    vaultDocsCount: params.vaultDocs.length,
-    vaultDocsSummary: params.vaultDocs,
-  };
+    const existingSheet = await findOrReuseVaultSheet(params.accessToken, folderId);
 
-  const syncFile = await upsertDriveTextFile({
-    accessToken: params.accessToken,
-    folderId,
-    fileName: VAULT_SYNC_FILENAME,
-    content: JSON.stringify(payload, null, 2),
-    contentMimeType: 'application/json',
-  });
+    // If credentials weren't passed (e.g. vault is locked), preserve existing Credential rows in the sheet
+    let credRowsToWrite: SheetVaultCredentialRow[] = params.credentials ?? [];
+    if (!params.credentials && existingSheet) {
+      const pulled = await pullVaultFromSingleGoogleSheet({
+        accessToken: params.accessToken,
+        folderId,
+      }).catch(() => null);
+      if (pulled?.credentials?.length) {
+        credRowsToWrite = pulled.credentials;
+      }
+    }
 
-  // Also keep a readable Google Sheet index of Document Titles & Expiry Dates (never passwords)
-  const csvEscape = (v?: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const csvRows = [
-    ['Title', 'Category', 'Expiry / Renewal', 'Google Drive Link'].join(','),
-    ...params.vaultDocs.map((d) =>
+    const csvEscape = (v?: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = [
+      'Type',
+      'ID',
+      'Title / Platform',
+      'Category',
+      'Username / Login ID',
+      'Password / Secret',
+      'URL / Drive Link',
+      'Expiry / Renewal',
+      'Notes',
+    ].join(',');
+
+    const credCsvLines = credRowsToWrite.map((c) =>
       [
+        csvEscape('Credential'),
+        csvEscape(c.id),
+        csvEscape(c.platform),
+        csvEscape(c.category),
+        csvEscape(c.username),
+        csvEscape(c.password),
+        csvEscape(c.url),
+        csvEscape(''),
+        csvEscape(c.notes),
+      ].join(',')
+    );
+
+    const docCsvLines = params.vaultDocs.map((d) =>
+      [
+        csvEscape('Document'),
+        csvEscape(d.id),
         csvEscape(d.title),
         csvEscape(d.category),
-        csvEscape(d.expiryOrRenewal),
+        csvEscape(d.fileName),
+        csvEscape(''),
         csvEscape(d.driveWebViewLink),
+        csvEscape(d.expiryOrRenewal),
+        csvEscape(d.notes),
       ].join(',')
-    ),
-  ].join('\n');
+    );
 
-  const sheetFile = await upsertDriveTextFile({
-    accessToken: params.accessToken,
-    folderId,
-    fileName: VAULT_INDEX_SHEET_NAME,
-    content: csvRows,
-    contentMimeType: 'text/csv',
-    targetGoogleMimeType: 'application/vnd.google-apps.spreadsheet',
-  });
+    const csvContent = [header, ...credCsvLines, ...docCsvLines].join('\n');
 
-  return {
-    folderId,
-    syncFileId: syncFile.id,
-    sheetUrl: sheetFile.webViewLink,
-    updatedAt,
+    if (existingSheet) {
+      const resp = await fetch(
+        `${DRIVE_UPLOAD_API}/${encodeURIComponent(existingSheet.id)}?uploadType=media&fields=id,webViewLink`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${params.accessToken}`,
+            'Content-Type': 'text/csv',
+          },
+          body: csvContent,
+        }
+      );
+      if (!resp.ok) {
+        throw new Error(await parseDriveError(resp, 'Failed to update VeeOS_Vault Google Sheet'));
+      }
+      const updated = (await resp.json()) as { id: string; webViewLink?: string };
+      return {
+        folderId,
+        sheetId: updated.id,
+        sheetUrl: updated.webViewLink ?? existingSheet.webViewLink,
+        updatedAt,
+      };
+    }
+
+    const boundary = `veeos_sheet_${Date.now().toString(36)}`;
+    const metadata = JSON.stringify({
+      name: VAULT_SHEET_NAME,
+      mimeType: 'application/vnd.google-apps.spreadsheet',
+      parents: [folderId],
+    });
+    const body = new Blob(
+      [
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+        metadata,
+        `\r\n--${boundary}\r\nContent-Type: text/csv\r\n\r\n`,
+        csvContent,
+        `\r\n--${boundary}--`,
+      ],
+      { type: `multipart/related; boundary=${boundary}` }
+    );
+
+    const resp = await fetch(
+      `${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,webViewLink`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body,
+      }
+    );
+    if (!resp.ok) {
+      throw new Error(await parseDriveError(resp, 'Failed to create VeeOS_Vault Google Sheet'));
+    }
+    const created = (await resp.json()) as { id: string; webViewLink?: string };
+    return {
+      folderId,
+      sheetId: created.id,
+      sheetUrl: created.webViewLink,
+      updatedAt,
+    };
   };
+
+  if (vaultSheetSyncLock) {
+    await vaultSheetSyncLock.catch(() => {});
+  }
+  const p = run();
+  vaultSheetSyncLock = p;
+  try {
+    return await p;
+  } finally {
+    if (vaultSheetSyncLock === p) {
+      vaultSheetSyncLock = null;
+    }
+  }
 }
 
-export async function fetchEncryptedVaultFromDrive(params: {
+export async function pullVaultFromSingleGoogleSheet(params: {
   accessToken: string;
   folderId?: string;
 }): Promise<{
   folderId: string;
-  backup: DriveVaultBackupPayload | null;
+  sheetId?: string;
+  sheetUrl?: string;
+  credentials: SheetVaultCredentialRow[];
+  documents: SheetVaultDocumentRow[];
 }> {
   const folderId = await ensureVeeOSDriveFolder(params.accessToken, params.folderId);
-  const existing = await findDriveFileInFolder(
-    params.accessToken,
-    folderId,
-    VAULT_SYNC_FILENAME
-  );
+  const existing = await findOrReuseVaultSheet(params.accessToken, folderId);
   if (!existing) {
-    return { folderId, backup: null };
+    return { folderId, credentials: [], documents: [] };
   }
+
   const resp = await fetch(
-    `${DRIVE_FILES_API}/${encodeURIComponent(existing.id)}?alt=media`,
+    `${DRIVE_FILES_API}/${encodeURIComponent(existing.id)}/export?mimeType=text/csv`,
     { headers: { Authorization: `Bearer ${params.accessToken}` } }
   );
   if (!resp.ok) {
-    throw new Error(await parseDriveError(resp, 'Failed to fetch Vault backup from Drive'));
+    throw new Error(await parseDriveError(resp, 'Failed to read VeeOS_Vault Google Sheet'));
   }
-  const backup = (await resp.json()) as DriveVaultBackupPayload;
-  return { folderId, backup };
+  const csvText = await resp.text();
+  const rows = parseCsvRows(csvText);
+  if (rows.length <= 1) {
+    return {
+      folderId,
+      sheetId: existing.id,
+      sheetUrl: existing.webViewLink,
+      credentials: [],
+      documents: [],
+    };
+  }
+
+  const credentials: SheetVaultCredentialRow[] = [];
+  const documents: SheetVaultDocumentRow[] = [];
+
+  for (let i = 1; i < rows.length; i++) {
+    const [
+      typeRaw = '',
+      idRaw = '',
+      titleOrPlatform = '',
+      category = '',
+      usernameOrFile = '',
+      password = '',
+      urlOrLink = '',
+      expiry = '',
+      notes = '',
+    ] = rows[i];
+    const kind = typeRaw.trim().toLowerCase();
+    if (!titleOrPlatform.trim()) continue;
+
+    if (kind === 'document' || kind === 'doc') {
+      documents.push({
+        id: idRaw.trim() || `doc-sheet-${i}`,
+        title: titleOrPlatform.trim(),
+        category: category.trim() || 'Other',
+        fileName: usernameOrFile.trim() || undefined,
+        driveWebViewLink: urlOrLink.trim() || undefined,
+        expiryOrRenewal: expiry.trim() || undefined,
+        notes: notes.trim() || undefined,
+      });
+    } else {
+      credentials.push({
+        id: idRaw.trim() || `cred-sheet-${i}`,
+        platform: titleOrPlatform.trim(),
+        category: category.trim() || 'Business & SaaS',
+        username: usernameOrFile.trim(),
+        password,
+        url: urlOrLink.trim() || undefined,
+        notes: notes.trim() || undefined,
+      });
+    }
+  }
+
+  return {
+    folderId,
+    sheetId: existing.id,
+    sheetUrl: existing.webViewLink,
+    credentials,
+    documents,
+  };
 }
