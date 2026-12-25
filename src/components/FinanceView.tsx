@@ -25,6 +25,7 @@ import {
 } from '../utils/dateFilter';
 import { DateRangeFilter } from './DateRangeFilter';
 import { BrandLogo } from './BrandLogo';
+import { FinanceImportExportModal } from './FinanceImportExportModal';
 import { ImportLogsModal } from './ImportLogsModal';
 import { Modal } from './Modal';
 
@@ -89,6 +90,7 @@ export function FinanceView({
   const [newBankOut, setNewBankOut] = useState('');
   const [newBankBalance, setNewBankBalance] = useState('');
   const [importLogsOpen, setImportLogsOpen] = useState(false);
+  const [importExportOpen, setImportExportOpen] = useState(false);
   const [ccFormOpen, setCcFormOpen] = useState(false);
   const [ccName, setCcName] = useState('');
   const [ccSpend, setCcSpend] = useState('');
@@ -387,10 +389,10 @@ export function FinanceView({
           </button>
           <button
             type="button"
-            onClick={() => setImportLogsOpen(true)}
+            onClick={() => setImportExportOpen(true)}
             className="rounded-full border border-[#E5E7E0] bg-white px-4 py-1.5 text-[12.5px] font-medium text-[#18191B] hover:bg-[#F3F4EE]"
           >
-            Import Finance / Expenses
+            Import / Export
           </button>
           {!isPartner && (
             <button
@@ -2902,6 +2904,12 @@ export function FinanceView({
           </div>
         </div>
       </Modal>
+
+      <FinanceImportExportModal
+        open={importExportOpen}
+        onClose={() => setImportExportOpen(false)}
+        onOpenLegacyPaste={() => setImportLogsOpen(true)}
+      />
 
       <ImportLogsModal
         open={importLogsOpen}

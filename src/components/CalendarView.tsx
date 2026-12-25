@@ -1831,7 +1831,7 @@ export function CalendarView() {
                               tabIndex={0}
                               aria-label={`Schedule on ${wd.iso} at ${pad2(hour)}:00`}
                               onPointerDown={(e) => {
-                                if (e.button !== 0) return;
+                                if (e.pointerType === 'touch' || e.button !== 0) return;
                                 setDragCreate({
                                   date: wd.iso,
                                   dayIndex: dayIdx,
@@ -1839,6 +1839,7 @@ export function CalendarView() {
                                   currentMin: hour * 60 + 60,
                                 });
                               }}
+                              onPointerCancel={() => setDragCreate(null)}
                               onPointerEnter={() => {
                                 if (dragCreate && dragCreate.date === wd.iso) {
                                   setDragCreate((prev) =>

@@ -8,6 +8,7 @@ import {
   RiCheckLine,
   RiCloseLine,
   RiDeleteBin6Line,
+  RiDraggable,
   RiFilter3Line,
   RiFocus3Line,
   RiInboxLine,
@@ -249,6 +250,7 @@ export function ProjectsWorkspace({
     addTask,
     updateTask,
     toggleTask,
+    reorderTasks,
     deleteTask,
     addTaskComment,
     moveTaskToProject,
@@ -403,6 +405,8 @@ export function ProjectsWorkspace({
   >({});
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [dragOverColId, setDragOverColId] = useState<string | null>(null);
+  const [draggingOpenTaskId, setDraggingOpenTaskId] = useState<string | null>(null);
+  const [dragOverOpenTaskId, setDragOverOpenTaskId] = useState<string | null>(null);
   const [quickAddColId, setQuickAddColId] = useState<string | null>(null);
   const [quickAddTitle, setQuickAddTitle] = useState('');
   const [boardAddOpen, setBoardAddOpen] = useState(false);
@@ -681,6 +685,9 @@ export function ProjectsWorkspace({
               <div className="space-y-2">
                 {visibleProjects.map((st) => {
                   const isSelected = selectedStartup?.id === st.id;
+                  const openCount = state.tasks.filter(
+                    (t) => t.projectId === st.id && t.status === 'Todo'
+                  ).length;
                   const doneCount = state.tasks.filter(
                     (t) => t.projectId === st.id && t.status === 'Completed'
                   ).length;
@@ -730,11 +737,16 @@ export function ProjectsWorkspace({
                               Income: {formatMoney(st.monthlyRevenue ?? 0, state.currency)}
                             </span>
                           </div>
-                          {doneCount > 0 && (
-                            <div className="mt-1 text-[10.5px] text-[#94A3B8] tabular-nums">
-                              {doneCount} task{doneCount === 1 ? '' : 's'} completed
-                            </div>
-                          )}
+                          <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px] tabular-nums">
+                            <span className="font-semibold text-[#4F46E5]">
+                              {openCount} open task{openCount === 1 ? '' : 's'}
+                            </span>
+                            {doneCount > 0 && (
+                              <span className="text-[#94A3B8]">
+                                {doneCount} completed
+                              </span>
+                            )}
+                          </div>
                         </>
                       )}
                     </button>
@@ -983,7 +995,7 @@ export function ProjectsWorkspace({
                     <RiListCheck2 className="h-3.5 w-3.5" />
                     <span>Tasks</span>
                     <span className="rounded-full bg-[#334155] px-1.5 py-0.2 text-[10px] font-semibold text-white tabular-nums">
-                      {allProjectTasks.length}
+                      {allProjectTasks.filter((t) => t.status === 'Todo').length} open
                     </span>
                     {innerTab === 'tasks' && (
                       <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#334155]" />
@@ -1169,9 +1181,46 @@ export function ProjectsWorkspace({
                             return (
                               <li
                                 key={task.id}
-                                className="group flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-[12.5px] transition-colors hover:bg-[#F8FAFC]"
+                                draggable
+                                onDragStart={(e) => {
+                                  e.dataTransfer.setData('text/plain', task.id);
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  setDraggingOpenTaskId(task.id);
+                                }}
+                                onDragOver={(e) => {
+                                  if (!draggingOpenTaskId || draggingOpenTaskId === task.id) return;
+                                  e.preventDefault();
+                                  if (dragOverOpenTaskId !== task.id) setDragOverOpenTaskId(task.id);
+                                }}
+                                onDragLeave={() => {
+                                  if (dragOverOpenTaskId === task.id) setDragOverOpenTaskId(null);
+                                }}
+                                onDrop={(e) => {
+                                  e.preventDefault();
+                                  const sourceId = e.dataTransfer.getData('text/plain') || draggingOpenTaskId;
+                                  if (sourceId && sourceId !== task.id) {
+                                    reorderTasks(sourceId, task.id);
+                                  }
+                                  setDraggingOpenTaskId(null);
+                                  setDragOverOpenTaskId(null);
+                                }}
+                                onDragEnd={() => {
+                                  setDraggingOpenTaskId(null);
+                                  setDragOverOpenTaskId(null);
+                                }}
+                                className={`group flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-[12.5px] transition-colors hover:bg-[#F8FAFC] ${
+                                  dragOverOpenTaskId === task.id
+                                    ? 'bg-[#EEF2FF]/60 ring-1 ring-inset ring-[#4F46E5]/50'
+                                    : ''
+                                } ${draggingOpenTaskId === task.id ? 'opacity-45' : ''}`}
                               >
-                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  <span
+                                    title="Drag to reorder task"
+                                    className="cursor-grab text-[#CBD5E1] transition-colors group-hover:text-[#64748B] active:cursor-grabbing"
+                                  >
+                                    <RiDraggable className="h-3.5 w-3.5" />
+                                  </span>
                                   <button
                                     type="button"
                                     role="checkbox"

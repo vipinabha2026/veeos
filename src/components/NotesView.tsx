@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { RiArrowDownSLine, RiSideBarLine, RiTable2 } from 'react-icons/ri';
 import { useAuth } from '../context/AuthContext';
 import { useCadence } from '../context/CadenceContext';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
@@ -13,6 +14,7 @@ import { getVaultFile } from '../utils/indexedDbFiles';
 import {
   editorHtmlToMarkdown,
   markdownToEditorHtml,
+  sanitizePastedHtml,
 } from '../utils/noteRichFormat';
 import {
   collectProjectTagsForProjects,
@@ -547,6 +549,10 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [listFiltersOpen, setListFiltersOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [tableMenuOpen, setTableMenuOpen] = useState(false);
+  const [railsCollapsed, setRailsCollapsed] = useState(false);
+  const [checklistOpen, setChecklistOpen] = useState(false);
+  const [mediaOpen, setMediaOpen] = useState(false);
   const [newTagInput, setNewTagInput] = useState('');
   const [newCheckInput, setNewCheckInput] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -1432,6 +1438,83 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
     }, 15);
   };
 
+  const insertTable = (rows = 3, cols = 3) => {
+    if (!activeNote) return;
+    setTableMenuOpen(false);
+    if (editorMode === 'preview' && richEditorRef.current) {
+      restoreRichSelection();
+      const ths = Array.from({ length: cols }, (_, c) => `<th>Header ${c + 1}</th>`).join('');
+      const bodyRows = Array.from({ length: Math.max(1, rows - 1) }, () => {
+        const tds = Array.from({ length: cols }, () => '<td><br></td>').join('');
+        return `<tr>${tds}</tr>`;
+      }).join('');
+      const html = `<table><thead><tr>${ths}</tr></thead><tbody>${bodyRows}</tbody></table><p><br></p>`;
+      const ok = document.execCommand('insertHTML', false, html);
+      if (!ok) {
+        richEditorRef.current.insertAdjacentHTML('beforeend', html);
+      }
+      captureRichSelection();
+      syncRichDomToNote('format');
+      flash(`Inserted ${rows}×${cols} table`);
+      return;
+    }
+    const header = `| ${Array.from({ length: cols }, (_, c) => `Header ${c + 1}`).join(' | ')} |`;
+    const sep = `| ${Array.from({ length: cols }, () => '---').join(' | ')} |`;
+    const body = Array.from(
+      { length: Math.max(1, rows - 1) },
+      () => `| ${Array.from({ length: cols }, () => 'Cell').join(' | ')} |`
+    ).join('\n');
+    insertSnippet(`\n${header}\n${sep}\n${body}\n`);
+    flash(`Inserted ${rows}×${cols} table`);
+  };
+
+  const addRowToLastTable = () => {
+    if (!activeNote) return;
+    setTableMenuOpen(false);
+    if (editorMode === 'preview' && richEditorRef.current) {
+      const tables = richEditorRef.current.querySelectorAll('table');
+      const target = tables[tables.length - 1];
+      if (!target) {
+        insertTable(3, 3);
+        return;
+      }
+      const cols = target.querySelector('tr')?.children.length || 3;
+      const tbody = target.querySelector('tbody') || target;
+      const tr = document.createElement('tr');
+      for (let i = 0; i < cols; i++) {
+        const td = document.createElement('td');
+        td.innerHTML = '<br>';
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+      syncRichDomToNote('format');
+      flash('Added table row');
+      return;
+    }
+    flash('Switch to Formatted mode or edit pipe rows directly');
+  };
+
+  const addColToLastTable = () => {
+    if (!activeNote) return;
+    setTableMenuOpen(false);
+    if (editorMode === 'preview' && richEditorRef.current) {
+      const tables = richEditorRef.current.querySelectorAll('table');
+      const target = tables[tables.length - 1];
+      if (!target) {
+        insertTable(3, 3);
+        return;
+      }
+      const rows = Array.from(target.querySelectorAll('tr'));
+      rows.forEach((tr, idx) => {
+        const cell = document.createElement(idx === 0 ? 'th' : 'td');
+        cell.innerHTML = idx === 0 ? `Header ${tr.children.length + 1}` : '<br>';
+        tr.appendChild(cell);
+      });
+      syncRichDomToNote('format');
+      flash('Added table column');
+    }
+  };
+
   const insertSnippet = (snippet: string) => {
     if (!activeNote) return;
     if (editorMode === 'preview' && richEditorRef.current) {
@@ -1542,10 +1625,10 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
   return (
     <div className="space-y-4">
       {/* Unified 3-Pane Notes Workspace */}
-      <div className="flex min-h-[720px] flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white lg:flex-row">
+      <div className="flex min-h-[700px] flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white lg:h-[calc(100vh-116px)] lg:flex-row">
         {/* PANE 1: NOTEBOOKS, SMART VIEWS & TAGS */}
-        {!focusZen && (
-          <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#E5E7EB] bg-[#FAFAFC] p-3 lg:w-[210px] lg:border-r lg:border-b-0 2xl:w-[224px]">
+        {!focusZen && !railsCollapsed && (
+          <aside className="flex w-full shrink-0 flex-col justify-between overflow-y-auto border-b border-[#E5E7EB] bg-[#FAFAFC] p-2.5 lg:w-[186px] lg:border-r lg:border-b-0 2xl:w-[198px]">
             <div className="space-y-4">
               {/* Header + New Note & Voice Note */}
               <div className="space-y-2.5">
@@ -1874,9 +1957,9 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
         )}
 
         {/* PANE 2: NOTE LIST FEED */}
-        {!focusZen && (
-          <section className="flex w-full shrink-0 flex-col border-b border-[#E5E7EB] bg-white lg:w-[242px] lg:border-r lg:border-b-0 2xl:w-[274px]">
-            <div className="space-y-2 border-b border-[#F3F4F6] p-3.5">
+        {!focusZen && !railsCollapsed && (
+          <section className="flex w-full shrink-0 flex-col overflow-hidden border-b border-[#E5E7EB] bg-white lg:w-[222px] lg:border-r lg:border-b-0 2xl:w-[244px]">
+            <div className="space-y-2 border-b border-[#F3F4F6] p-2.5">
               <div className="flex items-center gap-1.5">
                 <div className="relative flex flex-1 items-center">
                   <SearchIcon className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#9CA3AF]" />
@@ -2089,9 +2172,24 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
             </div>
           ) : (
             <>
-              {/* Top Editor Control Bar — Zero-Overlap Responsive Row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F3F4F6] px-4 py-2">
+              {/* Sticky Editor Control Bar & Formatting Toolbar */}
+              <div className="sticky top-0 z-20 shrink-0 bg-white/95 backdrop-blur-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F3F4F6] px-4 py-1.5">
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {!focusZen && (
+                    <button
+                      type="button"
+                      onClick={() => setRailsCollapsed((v) => !v)}
+                      title={railsCollapsed ? 'Show notebooks & note list' : 'Expand writing space'}
+                      className={`hidden h-7 w-7 items-center justify-center rounded-lg border transition lg:inline-flex ${
+                        railsCollapsed
+                          ? 'border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5]'
+                          : 'border-[#E5E7EB] bg-white text-[#6B7280] hover:bg-[#F9FAFB] hover:text-[#111827]'
+                      }`}
+                    >
+                      <RiSideBarLine className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <select
                     aria-label="Note Scope"
                     value={activeNote.scope}
@@ -2458,6 +2556,64 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                   >
                     <LinkIcon className="h-3.5 w-3.5" />
                   </button>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      title="Insert or edit table"
+                      aria-label="Insert table"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setTableMenuOpen((v) => !v)}
+                      className={`rounded p-1 transition-colors ${
+                        tableMenuOpen
+                          ? 'bg-[#EEF2FF] text-[#4338CA]'
+                          : 'text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]'
+                      }`}
+                    >
+                      <RiTable2 className="h-3.5 w-3.5" />
+                    </button>
+                    {tableMenuOpen && (
+                      <div className="absolute left-0 top-full z-30 mt-1.5 w-44 rounded-xl border border-[#E5E7EB] bg-white p-1.5 shadow-lg">
+                        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                          Insert Table
+                        </div>
+                        <div className="grid grid-cols-3 gap-1 px-1 pb-1.5">
+                          {[
+                            [2, 2],
+                            [3, 3],
+                            [4, 4],
+                          ].map(([r, c]) => (
+                            <button
+                              key={`${r}x${c}`}
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => insertTable(r, c)}
+                              className="rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] py-1 text-[11px] font-semibold text-[#111827] hover:border-[#4F46E5] hover:bg-[#EEF2FF] hover:text-[#4338CA]"
+                            >
+                              {r}×{c}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="border-t border-[#F1F5F9] pt-1">
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={addRowToLastTable}
+                            className="block w-full rounded-lg px-2 py-1 text-left text-[11.5px] font-medium text-[#374151] hover:bg-[#F3F4F6]"
+                          >
+                            + Add Row
+                          </button>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={addColToLastTable}
+                            className="block w-full rounded-lg px-2 py-1 text-left text-[11.5px] font-medium text-[#374151] hover:bg-[#F3F4F6]"
+                          >
+                            + Add Column
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -2607,10 +2763,11 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                   )}
                 </div>
               )}
+              </div>
 
               {/* Writing Surface */}
-              <div className="flex-1 overflow-y-auto px-6 py-6 sm:px-10">
-                <div className="mx-auto max-w-[740px] space-y-5">
+              <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-5">
+                <div className="mx-auto max-w-none space-y-4">
                   <input
                     type="text"
                     value={activeNote.title}
@@ -2730,6 +2887,26 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                         onMouseUp={captureRichSelection}
                         onKeyUp={captureRichSelection}
                         onBlur={captureRichSelection}
+                        onPaste={(e) => {
+                          const rawHtml = e.clipboardData?.getData('text/html');
+                          if (!rawHtml || !rawHtml.trim()) return;
+                          const cleaned = sanitizePastedHtml(rawHtml);
+                          if (!cleaned) return;
+                          e.preventDefault();
+                          captureRichSelection();
+                          const inserted = document.execCommand('insertHTML', false, cleaned);
+                          if (!inserted) {
+                            const sel = window.getSelection();
+                            if (sel && sel.rangeCount > 0) {
+                              const range = sel.getRangeAt(0);
+                              range.deleteContents();
+                              const frag = range.createContextualFragment(cleaned);
+                              range.insertNode(frag);
+                              sel.collapseToEnd();
+                            }
+                          }
+                          syncRichDomToNote('typing');
+                        }}
                         onClick={(e) => {
                           const anchor = (e.target as HTMLElement).closest('a');
                           if (anchor && (e.ctrlKey || e.metaKey)) {
@@ -2762,7 +2939,7 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                             openLinkFormatter();
                           }
                         }}
-                        className="min-h-[220px] space-y-1.5 text-[14.5px] leading-[1.75] text-[#111827] focus:outline-none [&_a]:cursor-pointer [&_a]:text-[#4F46E5] [&_a]:underline [&_a]:underline-offset-2 [&_blockquote]:my-2 [&_blockquote]:rounded-xl [&_blockquote]:border [&_blockquote]:border-[#C7D2FE] [&_blockquote]:bg-[#EEF2FF]/75 [&_blockquote]:px-3.5 [&_blockquote]:py-2 [&_blockquote]:text-[13.5px] [&_blockquote]:font-medium [&_blockquote]:text-[#3730A3] [&_code]:rounded [&_code]:bg-[#F3F4F6] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] [&_code]:text-[#4338CA] [&_em]:italic [&_h2]:mt-3 [&_h2]:mb-1 [&_h2]:text-[18px] [&_h2]:font-semibold [&_h2]:tracking-[-0.02em] [&_h2]:text-[#18191B] [&_h3]:mt-2.5 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_h3]:text-[#18191B] [&_h4]:mt-2 [&_h4]:mb-0.5 [&_h4]:text-[13.5px] [&_h4]:font-semibold [&_h4]:text-[#4B5563] [&_hr]:my-4 [&_hr]:border-[#EAECE5] [&_ol]:list-decimal [&_ol]:space-y-0.5 [&_ol]:pl-5 [&_p]:min-h-[1.2em] [&_strong]:font-semibold [&_strong]:text-[#111827] [&_u]:underline [&_u]:decoration-[#4F46E5]/60 [&_u]:underline-offset-2 [&_ul]:list-disc [&_ul]:space-y-0.5 [&_ul]:pl-5"
+                        className="min-h-[380px] space-y-1.5 text-[14.5px] leading-[1.75] text-[#111827] focus:outline-none [&_a]:cursor-pointer [&_a]:text-[#4F46E5] [&_a]:underline [&_a]:underline-offset-2 [&_blockquote]:my-2 [&_blockquote]:rounded-xl [&_blockquote]:border [&_blockquote]:border-[#C7D2FE] [&_blockquote]:bg-[#EEF2FF]/75 [&_blockquote]:px-3.5 [&_blockquote]:py-2 [&_blockquote]:text-[13.5px] [&_blockquote]:font-medium [&_blockquote]:text-[#3730A3] [&_code]:rounded [&_code]:bg-[#F3F4F6] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] [&_code]:text-[#4338CA] [&_em]:italic [&_h2]:mt-3 [&_h2]:mb-1 [&_h2]:text-[18px] [&_h2]:font-semibold [&_h2]:tracking-[-0.02em] [&_h2]:text-[#18191B] [&_h3]:mt-2.5 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_h3]:text-[#18191B] [&_h4]:mt-2 [&_h4]:mb-0.5 [&_h4]:text-[13.5px] [&_h4]:font-semibold [&_h4]:text-[#4B5563] [&_hr]:my-4 [&_hr]:border-[#EAECE5] [&_ol]:list-decimal [&_ol]:space-y-0.5 [&_ol]:pl-5 [&_p]:min-h-[1.2em] [&_strong]:font-semibold [&_strong]:text-[#111827] [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-hidden [&_table]:rounded-lg [&_table]:border [&_table]:border-[#E5E7EB] [&_td]:border [&_td]:border-[#E5E7EB] [&_td]:px-3 [&_td]:py-2 [&_td]:text-[13px] [&_th]:border [&_th]:border-[#E5E7EB] [&_th]:bg-[#F8FAFC] [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:text-[12px] [&_th]:font-semibold [&_th]:text-[#111827] [&_tr:hover_td]:bg-[#FAFAFC] [&_u]:underline [&_u]:decoration-[#4F46E5]/60 [&_u]:underline-offset-2 [&_ul]:list-disc [&_ul]:space-y-0.5 [&_ul]:pl-5"
                       />
                     </div>
                   )}
@@ -2773,9 +2950,16 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                     const done = list.filter((c) => c.done).length;
                     const pct = list.length > 0 ? Math.round((done / list.length) * 100) : 0;
                     return (
-                  <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFC] p-4">
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-3">
+                  <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFC] px-4 py-3">
+                    <div className={`flex flex-wrap items-center justify-between gap-2 ${checklistOpen ? 'mb-3' : ''}`}>
+                      <button
+                        type="button"
+                        onClick={() => setChecklistOpen((v) => !v)}
+                        className="flex flex-wrap items-center gap-2.5 text-left"
+                      >
+                        <RiArrowDownSLine
+                          className={`h-4 w-4 text-[#6B7280] transition-transform ${checklistOpen ? 'rotate-0' : '-rotate-90'}`}
+                        />
                         <span className="text-[12.5px] font-semibold text-[#111827]">
                           Action Items Checklist ({done}/{list.length})
                         </span>
@@ -2792,7 +2976,7 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                             </span>
                           </div>
                         )}
-                      </div>
+                      </button>
                       {onNavigate && (
                         <button
                           type="button"
@@ -2804,6 +2988,8 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                       )}
                     </div>
 
+                    {checklistOpen && (
+                      <>
                     {(activeNote.checklist ?? []).length > 0 && (
                       <ul className="mb-3 divide-y divide-[#EAECE5] rounded-xl border border-[#E5E7E0] bg-white">
                         {(activeNote.checklist ?? []).map((item) => (
@@ -2882,21 +3068,30 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                         + Add Item
                       </button>
                     </form>
+                      </>
+                    )}
                   </div>
                     );
                   })()}
 
                   {/* Voice Notes & Audio Memos Block */}
-                  <div className="rounded-2xl border border-[#E5E7E0] bg-[#FAFBF8] p-4">
-                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
+                  <div className="rounded-2xl border border-[#E5E7E0] bg-[#FAFBF8] px-4 py-3">
+                    <div className={`flex flex-wrap items-center justify-between gap-2 ${mediaOpen ? 'mb-2.5' : ''}`}>
+                      <button
+                        type="button"
+                        onClick={() => setMediaOpen((v) => !v)}
+                        className="flex flex-wrap items-center gap-2 text-left"
+                      >
+                        <RiArrowDownSLine
+                          className={`h-4 w-4 text-[#6B7280] transition-transform ${mediaOpen ? 'rotate-0' : '-rotate-90'}`}
+                        />
                         <span className="text-[12px] font-semibold text-[#18191B]">
                           Voice Memos, Images &amp; Files (
                           {(activeNote.audioClips?.length ?? 0) +
                             (activeNote.attachments?.length ?? 0)}
                           )
                         </span>
-                      </div>
+                      </button>
                       <div className="flex items-center gap-1.5">
                         {!voice.isRecordingAudio ? (
                           <button
@@ -2952,6 +3147,8 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                       </div>
                     </div>
 
+                    {mediaOpen && (
+                      <>
                     {(activeNote.audioClips?.length ?? 0) === 0 ? (
                       <p className="text-[11.5px] text-[#6C6E68]">
                         No voice memos yet. Record live audio with auto-transcription or attach an existing voice memo file.
@@ -3015,6 +3212,8 @@ export function NotesView({ onNavigate }: NotesViewProps = {}) {
                           ))}
                         </div>
                       </div>
+                    )}
+                      </>
                     )}
                   </div>
                 </div>

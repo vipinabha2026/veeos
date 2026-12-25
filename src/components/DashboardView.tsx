@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useCadence } from '../context/CadenceContext';
 import { TaskDetailDrawer } from './TaskDetailDrawer';
 import type { Task } from '../types/cadence';
-import { RiPencilLine } from 'react-icons/ri';
+import { RiDraggable, RiPencilLine } from 'react-icons/ri';
 import {
   ENERGY_LEVELS,
   PILLAR_COLORS,
@@ -87,6 +87,8 @@ export function DashboardView({
   onCloseTaskModalExternal,
 }: DashboardViewProps) {
   const [detailTask, setDetailTask] = useState<Task | null>(null);
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null);
   const {
     state,
     activeSprintTaskId,
@@ -102,6 +104,7 @@ export function DashboardView({
     addTeamMember,
     addPriorityLevel,
     toggleTask,
+    reorderTasks,
     parkTask,
     unparkTask,
     deleteTask,
@@ -1374,11 +1377,55 @@ export function DashboardView({
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, x: -18 }}
                       transition={{ duration: 0.16 }}
-                      className={`group flex items-center justify-between gap-3 px-5 py-3 hover:bg-[#FAFAFA] ${
+                      draggable={!isTrash && !isDone}
+                      onDragStart={(e) => {
+                        if (isTrash || isDone) return;
+                        const dt = (e as unknown as React.DragEvent).dataTransfer;
+                        if (dt) {
+                          dt.setData('text/plain', task.id);
+                          dt.effectAllowed = 'move';
+                        }
+                        setDraggingTaskId(task.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!draggingTaskId || draggingTaskId === task.id || isTrash || isDone) return;
+                        e.preventDefault();
+                        if (dragOverTaskId !== task.id) setDragOverTaskId(task.id);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverTaskId === task.id) setDragOverTaskId(null);
+                      }}
+                      onDrop={(e) => {
+                        if (!draggingTaskId || isTrash || isDone) return;
+                        e.preventDefault();
+                        const sourceId = e.dataTransfer.getData('text/plain') || draggingTaskId;
+                        if (sourceId && sourceId !== task.id) {
+                          reorderTasks(sourceId, task.id);
+                        }
+                        setDraggingTaskId(null);
+                        setDragOverTaskId(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggingTaskId(null);
+                        setDragOverTaskId(null);
+                      }}
+                      className={`group flex flex-col gap-2.5 px-4 py-3 hover:bg-[#FAFAFA] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 ${
                         isDone ? 'opacity-65' : ''
-                      }`}
+                      } ${
+                        dragOverTaskId === task.id
+                          ? 'bg-[#EEF2FF]/60 ring-1 ring-inset ring-[#4F46E5]/50'
+                          : ''
+                      } ${draggingTaskId === task.id ? 'opacity-45' : ''}`}
                     >
-                      <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {!isTrash && !isDone && (
+                          <span
+                            title="Drag to reorder task"
+                            className="hidden cursor-grab text-[#CBD5E1] transition-colors group-hover:text-[#64748B] active:cursor-grabbing sm:inline-flex"
+                          >
+                            <RiDraggable className="h-4 w-4" />
+                          </span>
+                        )}
                         {!isTrash && (
                           <motion.button
                             whileTap={{ scale: 0.85 }}
@@ -1402,7 +1449,7 @@ export function DashboardView({
                         )}
                         <div className="min-w-0">
                           <div
-                            className={`truncate text-[13.5px] font-medium ${
+                            className={`break-words text-[13.5px] font-medium leading-snug sm:truncate ${
                               isDone
                                 ? 'text-[#6B7280] line-through'
                                 : 'text-[#111827]'
@@ -1509,7 +1556,7 @@ export function DashboardView({
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 flex-wrap items-center gap-2 pl-7 sm:pl-0">
                         {task.status === 'Parked' ? (
                           <>
                             <button

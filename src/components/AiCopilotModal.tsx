@@ -201,26 +201,75 @@ export function AiCopilotModal({
     snoozeTask,
     addProject,
     updateProjectStatus,
+    renameProject,
+    updateStartupFields,
+    deleteProject,
     scheduleTaskToSlot,
     googleAccessToken,
     logFocusTime,
     toggleHabit,
     addHabit,
+    deleteHabit,
     shiftOnWorkOverrun,
     aiScheduleWithConflictCheck,
     updateCalendarReminder,
     deleteCalendarReminder,
     addNote,
+    updateNote,
+    appendNoteContent,
+    toggleNoteArchive,
+    deleteNote,
     addSpaceEntry,
     updateSpaceEntry,
+    deleteSpaceEntry,
     addTransaction,
+    deleteTransaction,
+    addBill,
+    toggleBillPaid,
+    deleteBill,
+    addBirthdayEvent,
+    updateBirthdayEvent,
+    deleteBirthdayEvent,
+    addScheduleBlock,
+    updateScheduleBlock,
+    deleteScheduleBlock,
     addInvestment,
     updateInvestmentValue,
+    deleteInvestment,
     updateLandPlot,
     updateReserveGoal,
+    addStandingInstruction,
+    deleteStandingInstruction,
+    executeStandingInstruction,
+    addBankAccount,
+    updateBankAccountBalance,
+    deleteBankAccount,
+    addCreditCard,
+    updateCreditCardSpend,
+    settleCreditCardInternal,
+    deleteCreditCard,
+    addOwnedAsset,
+    deleteOwnedAsset,
+    addAssetBuild,
+    updateAssetBuildProgress,
+    deleteAssetBuild,
+    addCommitment,
+    updateCommitmentStatus,
+    deleteCommitment,
+    addProDeliverable,
+    updateProDeliverable,
+    deleteProDeliverable,
     addGroceryItem,
     addWishlistItem,
+    updateWishlistItem,
+    deleteWishlistItem,
     addTrip,
+    updateTrip,
+    contributeToTripJar,
+    deleteTrip,
+    addBrainDump,
+    assignBrainDumpToTask,
+    deleteBrainDump,
   } = useCadence();
 
   const [expandedWidth, setExpandedWidth] = useState(false);
@@ -966,6 +1015,216 @@ export function AiCopilotModal({
         };
       }
 
+      if (kind === 'UPDATE_NOTE' || kind === 'APPEND_NOTE' || kind === 'ARCHIVE_NOTE' || kind === 'DELETE_NOTE') {
+        const target = state.notes.find(
+          (n) =>
+            n.id === act.noteId ||
+            (act.title && n.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: target?.title ?? act.title ?? 'Note',
+          currentValue: target ? `${target.scope} · ${target.folder}` : 'Note',
+          proposedValue:
+            kind === 'DELETE_NOTE'
+              ? 'Delete Note'
+              : kind === 'ARCHIVE_NOTE'
+                ? 'Archive Note'
+                : kind === 'APPEND_NOTE'
+                  ? 'Append content to note'
+                  : 'Update note',
+          action: { ...act, noteId: act.noteId ?? target?.id },
+        };
+      }
+
+      if (kind === 'UPDATE_PROJECT' || kind === 'DELETE_PROJECT') {
+        const proj = state.projects.find(
+          (p) =>
+            p.id === act.projectId ||
+            (act.projectName && p.name.toLowerCase().includes(act.projectName.toLowerCase())) ||
+            (act.title && p.name.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: proj?.name ?? act.projectName ?? act.title ?? 'Project',
+          currentValue: proj?.status ?? 'Project',
+          proposedValue:
+            kind === 'DELETE_PROJECT'
+              ? 'Delete Project'
+              : `Status → ${act.projectStatus ?? 'Updated'}`,
+          action: { ...act, projectId: act.projectId ?? proj?.id },
+        };
+      }
+
+      if (kind === 'DELETE_TRANSACTION') {
+        const tx = state.transactions.find(
+          (t) =>
+            t.id === act.transactionId ||
+            (act.title && t.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: 'Finances',
+          itemTitle: tx?.title ?? act.title ?? 'Transaction',
+          currentValue: tx ? formatMoney(tx.amount, state.currency) : 'Logged entry',
+          proposedValue: 'Remove transaction',
+          action: { ...act, transactionId: act.transactionId ?? tx?.id },
+        };
+      }
+
+      if (kind === 'ADD_BILL' || kind === 'TOGGLE_BILL_PAID') {
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: 'Finances',
+          itemTitle: act.title ?? 'Recurring Bill',
+          currentValue: kind === 'ADD_BILL' ? 'New bill' : 'Unpaid',
+          proposedValue:
+            kind === 'ADD_BILL'
+              ? `Add bill ${formatMoney(act.amount ?? 0, state.currency)}/mo`
+              : 'Toggle Paid status',
+          action: act,
+        };
+      }
+
+      if (kind === 'ADD_BIRTHDAY_EVENT' || kind === 'DELETE_BIRTHDAY_EVENT') {
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: 'Personal',
+          itemTitle: act.title ?? 'Birthday / Event',
+          currentValue: kind === 'ADD_BIRTHDAY_EVENT' ? 'New event' : 'Saved event',
+          proposedValue:
+            kind === 'ADD_BIRTHDAY_EVENT'
+              ? `Add event on ${act.date ?? 'TBD'}`
+              : 'Remove event',
+          action: act,
+        };
+      }
+
+      if (
+        kind === 'ADD_SCHEDULE_BLOCK' ||
+        kind === 'UPDATE_SCHEDULE_BLOCK' ||
+        kind === 'DELETE_SCHEDULE_BLOCK'
+      ) {
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: act.title ?? 'Weekly Plan Block',
+          currentValue: act.timeRange ?? 'Weekly Plan',
+          proposedValue:
+            kind === 'DELETE_SCHEDULE_BLOCK'
+              ? 'Remove Weekly Plan block'
+              : kind === 'UPDATE_SCHEDULE_BLOCK'
+                ? 'Update Weekly Plan block'
+                : `Add to ${act.column ?? 'weekday'}`,
+          action: act,
+        };
+      }
+
+      if (kind === 'OPEN_VIEW' && act.targetView) {
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: `Open ${VIEW_DISPLAY_NAMES[act.targetView] ?? act.targetView}`,
+          currentValue: 'Navigation',
+          proposedValue: `Go to ${VIEW_DISPLAY_NAMES[act.targetView] ?? act.targetView}`,
+          action: act,
+        };
+      }
+
+      if (kind === 'UPDATE_PROJECT_DETAILS') {
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: act.projectName ?? act.title ?? 'Project Details',
+          currentValue: 'Current project settings',
+          proposedValue: act.nextMilestone ? `Milestone → ${act.nextMilestone}` : 'Update project details',
+          action: act,
+        };
+      }
+
+      if (
+        kind === 'EXECUTE_STANDING_INSTRUCTION' ||
+        kind === 'ADD_STANDING_INSTRUCTION' ||
+        kind === 'DELETE_STANDING_INSTRUCTION' ||
+        kind === 'ADD_BANK_ACCOUNT' ||
+        kind === 'UPDATE_BANK_BALANCE' ||
+        kind === 'DELETE_BANK_ACCOUNT' ||
+        kind === 'ADD_CREDIT_CARD' ||
+        kind === 'UPDATE_CREDIT_CARD_SPEND' ||
+        kind === 'SETTLE_CREDIT_CARD' ||
+        kind === 'DELETE_CREDIT_CARD' ||
+        kind === 'DELETE_INVESTMENT' ||
+        kind === 'DELETE_BILL'
+      ) {
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: 'Finances',
+          itemTitle: act.title ?? act.investmentName ?? 'Finance Update',
+          currentValue: 'Finance Ledger',
+          proposedValue:
+            kind === 'EXECUTE_STANDING_INSTRUCTION'
+              ? 'Execute monthly ritual'
+              : kind === 'SETTLE_CREDIT_CARD'
+                ? 'Settle credit card bill'
+                : typeof act.amount === 'number' || typeof act.balance === 'number'
+                  ? formatMoney(act.balance ?? act.amount ?? 0, state.currency)
+                  : kind.replace(/_/g, ' ').toLowerCase(),
+          action: act,
+        };
+      }
+
+      if (
+        kind === 'ADD_OWNED_ASSET' ||
+        kind === 'DELETE_OWNED_ASSET' ||
+        kind === 'ADD_ASSET_BUILD' ||
+        kind === 'UPDATE_ASSET_BUILD_PROGRESS' ||
+        kind === 'DELETE_ASSET_BUILD'
+      ) {
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone: 'Finances',
+          itemTitle: act.title ?? 'Asset / Pipeline',
+          currentValue: 'Assets Portfolio',
+          proposedValue:
+            typeof act.progressPct === 'number'
+              ? `Progress → ${act.progressPct}%`
+              : kind.replace(/_/g, ' ').toLowerCase(),
+          action: act,
+        };
+      }
+
+      if (
+        kind === 'ADD_COMMITMENT' ||
+        kind === 'UPDATE_COMMITMENT_STATUS' ||
+        kind === 'DELETE_COMMITMENT' ||
+        kind === 'ADD_PRO_DELIVERABLE' ||
+        kind === 'UPDATE_PRO_DELIVERABLE' ||
+        kind === 'DELETE_PRO_DELIVERABLE' ||
+        kind === 'UPDATE_TRIP' ||
+        kind === 'CONTRIBUTE_TRIP_JAR' ||
+        kind === 'DELETE_TRIP' ||
+        kind === 'UPDATE_WISHLIST_ITEM' ||
+        kind === 'DELETE_WISHLIST_ITEM' ||
+        kind === 'UPDATE_SPACE_ENTRY' ||
+        kind === 'DELETE_SPACE_ENTRY' ||
+        kind === 'ADD_BRAIN_DUMP' ||
+        kind === 'ASSIGN_BRAIN_DUMP' ||
+        kind === 'DELETE_BRAIN_DUMP' ||
+        kind === 'DELETE_HABIT' ||
+        kind === 'UPDATE_BIRTHDAY_EVENT'
+      ) {
+        return {
+          id: makeCopilotId(`diff-${idx}`),
+          zone,
+          itemTitle: act.title ?? act.destination ?? 'Workspace Update',
+          currentValue: 'Current record',
+          proposedValue: kind.replace(/_/g, ' ').toLowerCase(),
+          action: act,
+        };
+      }
+
       return {
         id: makeCopilotId(`diff-${idx}`),
         zone,
@@ -1528,6 +1787,518 @@ export function AiCopilotModal({
           highlights: 'Planned via AI Co-Pilot',
         });
         summaries.push(`Planned trip "${dest}"`);
+      } else if (
+        (kind === 'UPDATE_NOTE' || kind === 'APPEND_NOTE' || kind === 'ARCHIVE_NOTE' || kind === 'DELETE_NOTE')
+      ) {
+        const target = state.notes.find(
+          (n) =>
+            n.id === act.noteId ||
+            (act.title && n.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (target) {
+          if (kind === 'DELETE_NOTE') {
+            deleteNote(target.id);
+            summaries.push(`Deleted note "${target.title}"`);
+          } else if (kind === 'ARCHIVE_NOTE') {
+            toggleNoteArchive(target.id);
+            summaries.push(`Archived note "${target.title}"`);
+          } else if (kind === 'APPEND_NOTE' && act.content) {
+            appendNoteContent(target.id, act.content);
+            summaries.push(`Appended to note "${target.title}"`);
+          } else {
+            updateNote(target.id, {
+              ...(act.title ? { title: act.title } : {}),
+              ...(act.content !== undefined ? { content: act.content } : {}),
+              ...(act.projectTag ? { projectTag: act.projectTag } : {}),
+            });
+            summaries.push(`Updated note "${target.title}"`);
+          }
+        }
+      } else if (kind === 'UPDATE_PROJECT' || kind === 'DELETE_PROJECT') {
+        const proj = state.projects.find(
+          (p) =>
+            p.id === act.projectId ||
+            (act.projectName && p.name.toLowerCase().includes(act.projectName.toLowerCase())) ||
+            (act.title && p.name.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (proj) {
+          if (kind === 'DELETE_PROJECT') {
+            deleteProject(proj.id);
+            summaries.push(`Removed project "${proj.name}"`);
+          } else if (act.projectStatus) {
+            updateProjectStatus(proj.id, act.projectStatus);
+            summaries.push(`Updated "${proj.name}" → ${act.projectStatus}`);
+          }
+        }
+      } else if (kind === 'DELETE_TRANSACTION') {
+        const tx = state.transactions.find(
+          (t) =>
+            t.id === act.transactionId ||
+            (act.title && t.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (tx) {
+          deleteTransaction(tx.id);
+          summaries.push(`Deleted transaction "${tx.title}"`);
+        }
+      } else if (kind === 'ADD_BILL' && act.title) {
+        addBill({
+          title: act.title,
+          category: act.category ?? 'Rent / Home',
+          amount: act.amount ?? 0,
+          dueDay: act.dueDay ?? 5,
+          autopay: false,
+          paidThisMonth: false,
+        });
+        summaries.push(`Added recurring bill "${act.title}"`);
+      } else if (kind === 'TOGGLE_BILL_PAID') {
+        const bill = state.bills.find(
+          (b) =>
+            b.id === act.billId ||
+            (act.title && b.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (bill) {
+          toggleBillPaid(bill.id);
+          summaries.push(`Updated bill "${bill.title}"`);
+        }
+      } else if (kind === 'ADD_BIRTHDAY_EVENT' && act.title) {
+        addBirthdayEvent({
+          name: act.title,
+          date: act.date ?? today,
+          recurring: true,
+          giftIdea: act.giftIdea,
+          budgetAmount: act.budget ?? act.amount ?? 2000,
+          status: 'Idea',
+        });
+        summaries.push(`Added Birthday/Event "${act.title}"`);
+      } else if (kind === 'DELETE_BIRTHDAY_EVENT') {
+        const ev = (state.birthdaysEvents ?? []).find(
+          (b) =>
+            b.id === act.birthdayId ||
+            (act.title && b.name.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (ev) {
+          deleteBirthdayEvent(ev.id);
+          summaries.push(`Removed event "${ev.name}"`);
+        }
+      } else if (kind === 'ADD_SCHEDULE_BLOCK' && act.title) {
+        addScheduleBlock({
+          column: act.column ?? 'weekday',
+          title: act.title,
+          timeRange: act.timeRange ?? '9:00 – 10:00 AM',
+          type: act.blockType ?? 'sprint-slot',
+          assignedProjectId: act.projectId,
+        });
+        summaries.push(`Added Weekly Plan block "${act.title}"`);
+      } else if (kind === 'UPDATE_SCHEDULE_BLOCK') {
+        const blk = state.scheduleBlocks.find(
+          (b) =>
+            b.id === act.blockId ||
+            (act.title && b.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (blk) {
+          updateScheduleBlock(blk.id, {
+            ...(act.title ? { title: act.title } : {}),
+            ...(act.timeRange ? { timeRange: act.timeRange } : {}),
+            ...(act.projectId !== undefined ? { assignedProjectId: act.projectId } : {}),
+          });
+          summaries.push(`Updated Weekly Plan block "${blk.title}"`);
+        }
+      } else if (kind === 'DELETE_SCHEDULE_BLOCK') {
+        const blk = state.scheduleBlocks.find(
+          (b) =>
+            b.id === act.blockId ||
+            (act.title && b.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (blk) {
+          deleteScheduleBlock(blk.id);
+          summaries.push(`Removed Weekly Plan block "${blk.title}"`);
+        }
+      } else if (kind === 'OPEN_VIEW' && act.targetView) {
+        jumpTo(act.targetView);
+        summaries.push(`Opened ${VIEW_DISPLAY_NAMES[act.targetView] ?? act.targetView}`);
+      } else if (kind === 'UPDATE_PROJECT_DETAILS') {
+        const proj = state.projects.find(
+          (p) =>
+            p.id === act.projectId ||
+            (act.projectName && p.name.toLowerCase().includes(act.projectName.toLowerCase())) ||
+            (act.title && p.name.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (proj) {
+          if (act.projectName && act.projectName !== proj.name) {
+            renameProject(proj.id, { name: act.projectName });
+          }
+          updateStartupFields(proj.id, {
+            ...(act.nextMilestone !== undefined ? { nextMilestone: act.nextMilestone } : {}),
+            ...(act.stage ? { stage: act.stage } : {}),
+            ...(typeof act.monthlyRevenue === 'number' ? { monthlyRevenue: act.monthlyRevenue } : {}),
+            ...(typeof act.monthlyBurn === 'number' ? { monthlyBurn: act.monthlyBurn } : {}),
+            ...(act.slot ? { slot: act.slot } : {}),
+          });
+          summaries.push(`Updated project "${proj.name}"`);
+        }
+      } else if (kind === 'EXECUTE_STANDING_INSTRUCTION') {
+        const si = state.standingInstructions.find(
+          (s) =>
+            s.id === act.instructionId ||
+            (act.title && s.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (si) {
+          executeStandingInstruction(si.id);
+          summaries.push(`Executed ritual "${si.title}"`);
+        }
+      } else if (kind === 'ADD_STANDING_INSTRUCTION' && act.title) {
+        addStandingInstruction({
+          title: act.title,
+          targetAccount: act.autoPaySource ?? 'Investments Account',
+          bucket: act.bucket ?? 'Personal',
+          amount: act.amount ?? 5000,
+          kind: 'invest',
+        });
+        summaries.push(`Added monthly ritual "${act.title}"`);
+      } else if (kind === 'DELETE_STANDING_INSTRUCTION') {
+        const si = state.standingInstructions.find(
+          (s) =>
+            s.id === act.instructionId ||
+            (act.title && s.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (si) {
+          deleteStandingInstruction(si.id);
+          summaries.push(`Deleted ritual "${si.title}"`);
+        }
+      } else if (kind === 'ADD_BANK_ACCOUNT' && act.title) {
+        addBankAccount({
+          label: act.category ?? act.title,
+          bankName: act.title,
+          role: act.role ?? 'Income / Ops',
+          upiStatus: 'Active',
+          monthlyIn: 0,
+          monthlyOut: 0,
+          balance: act.balance ?? act.amount ?? 0,
+        });
+        summaries.push(`Added bank account "${act.title}"`);
+      } else if (kind === 'UPDATE_BANK_BALANCE') {
+        const acc = state.bankAccounts.find(
+          (b) =>
+            b.id === act.bankAccountId ||
+            (act.title && b.bankName.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (acc && typeof (act.balance ?? act.amount) === 'number') {
+          updateBankAccountBalance(acc.id, act.balance ?? act.amount ?? acc.balance);
+          summaries.push(`Updated balance for "${acc.bankName}"`);
+        }
+      } else if (kind === 'DELETE_BANK_ACCOUNT') {
+        const acc = state.bankAccounts.find(
+          (b) =>
+            b.id === act.bankAccountId ||
+            (act.title && b.bankName.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (acc) {
+          deleteBankAccount(acc.id);
+          summaries.push(`Removed bank account "${acc.bankName}"`);
+        }
+      } else if (kind === 'ADD_CREDIT_CARD' && act.title) {
+        addCreditCard({
+          cardName: act.title,
+          unbilledSpend: act.unbilledSpend ?? act.amount ?? 0,
+          statementDay: act.statementDay ?? 15,
+          dueDay: act.dueDay ?? 5,
+          autoPaySource: act.autoPaySource ?? 'Salary Account',
+        });
+        summaries.push(`Added credit card "${act.title}"`);
+      } else if (kind === 'UPDATE_CREDIT_CARD_SPEND') {
+        const card = state.creditCards.find(
+          (c) =>
+            c.id === act.cardId ||
+            (act.title && c.cardName.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (card && typeof (act.unbilledSpend ?? act.amount) === 'number') {
+          updateCreditCardSpend(card.id, act.unbilledSpend ?? act.amount ?? card.unbilledSpend);
+          summaries.push(`Updated spend on "${card.cardName}"`);
+        }
+      } else if (kind === 'SETTLE_CREDIT_CARD') {
+        const card = state.creditCards.find(
+          (c) =>
+            c.id === act.cardId ||
+            (act.title && c.cardName.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (card) {
+          settleCreditCardInternal(card.id);
+          summaries.push(`Settled card "${card.cardName}"`);
+        }
+      } else if (kind === 'DELETE_CREDIT_CARD') {
+        const card = state.creditCards.find(
+          (c) =>
+            c.id === act.cardId ||
+            (act.title && c.cardName.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (card) {
+          deleteCreditCard(card.id);
+          summaries.push(`Removed card "${card.cardName}"`);
+        }
+      } else if (kind === 'DELETE_INVESTMENT') {
+        const inv = state.investments.find(
+          (i) =>
+            i.id === act.id ||
+            (act.investmentName && i.name.toLowerCase().includes(act.investmentName.toLowerCase())) ||
+            (act.title && i.name.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (inv) {
+          deleteInvestment(inv.id);
+          summaries.push(`Removed investment "${inv.name}"`);
+        }
+      } else if (kind === 'DELETE_BILL') {
+        const bill = state.bills.find(
+          (b) =>
+            b.id === act.billId ||
+            (act.title && b.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (bill) {
+          deleteBill(bill.id);
+          summaries.push(`Deleted bill "${bill.title}"`);
+        }
+      } else if (kind === 'ADD_OWNED_ASSET' && act.title) {
+        addOwnedAsset({
+          name: act.title,
+          category: (act.category as 'Real Estate' | 'Digital IP' | 'Equity' | 'Liquid Reserve') ?? 'Digital IP',
+          valuation: act.valuation ?? act.amount ?? 0,
+          monthlyYield: act.monthlyYield ?? 0,
+          ownershipPct: 100,
+          notes: act.notes ?? 'Added via Co-Pilot',
+        });
+        summaries.push(`Added asset "${act.title}"`);
+      } else if (kind === 'DELETE_OWNED_ASSET') {
+        const asset = state.ownedAssets.find(
+          (a) =>
+            a.id === act.assetId ||
+            (act.title && a.name.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (asset) {
+          deleteOwnedAsset(asset.id);
+          summaries.push(`Deleted asset "${asset.name}"`);
+        }
+      } else if (kind === 'ADD_ASSET_BUILD' && act.title) {
+        addAssetBuild({
+          name: act.title,
+          category: (act.category as 'Digital IP' | 'Real Estate' | 'Equity' | 'Audience') ?? 'Digital IP',
+          targetValue: act.targetAmount ?? act.amount ?? 100000,
+          progressPct: act.progressPct ?? 10,
+          nextAction: act.nextMilestone ?? 'Define first milestone',
+        });
+        summaries.push(`Added asset build "${act.title}"`);
+      } else if (kind === 'UPDATE_ASSET_BUILD_PROGRESS') {
+        const b = state.assetPipeline.find(
+          (x) =>
+            x.id === act.buildId ||
+            (act.title && x.name.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (b && typeof act.progressPct === 'number') {
+          updateAssetBuildProgress(b.id, act.progressPct);
+          summaries.push(`Updated "${b.name}" to ${act.progressPct}%`);
+        }
+      } else if (kind === 'DELETE_ASSET_BUILD') {
+        const b = state.assetPipeline.find(
+          (x) =>
+            x.id === act.buildId ||
+            (act.title && x.name.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (b) {
+          deleteAssetBuild(b.id);
+          summaries.push(`Removed asset build "${b.name}"`);
+        }
+      } else if (kind === 'ADD_COMMITMENT' && act.title) {
+        addCommitment({
+          title: act.title,
+          date: act.date ?? today,
+          area: (act.category as 'Couple & Date' | 'Family' | 'Travel' | 'Health' | 'Home') ?? 'Family',
+          status: 'Upcoming',
+        });
+        summaries.push(`Added commitment "${act.title}"`);
+      } else if (kind === 'UPDATE_COMMITMENT_STATUS') {
+        const c = state.commitments.find(
+          (x) =>
+            x.id === act.commitmentId ||
+            (act.title && x.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (c) {
+          updateCommitmentStatus(c.id, (act.statusText as 'Upcoming' | 'Confirmed' | 'Done') ?? 'Done');
+          summaries.push(`Updated commitment "${c.title}"`);
+        }
+      } else if (kind === 'DELETE_COMMITMENT') {
+        const c = state.commitments.find(
+          (x) =>
+            x.id === act.commitmentId ||
+            (act.title && x.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (c) {
+          deleteCommitment(c.id);
+          summaries.push(`Removed commitment "${c.title}"`);
+        }
+      } else if (kind === 'ADD_PRO_DELIVERABLE' && act.title) {
+        addProDeliverable({
+          title: act.title,
+          stakeholder: act.assignee ?? 'Manager',
+          dueDate: act.date ?? today,
+          status: 'On Track',
+          progressPct: act.progressPct ?? 0,
+        });
+        summaries.push(`Added career deliverable "${act.title}"`);
+      } else if (kind === 'UPDATE_PRO_DELIVERABLE') {
+        const d = state.proDeliverables.find(
+          (x) =>
+            x.id === act.deliverableId ||
+            (act.title && x.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (d) {
+          updateProDeliverable(d.id, {
+            ...(act.statusText ? { status: act.statusText as 'On Track' | 'At Risk' | 'Done' } : {}),
+            ...(act.date ? { dueDate: act.date } : {}),
+            ...(typeof act.progressPct === 'number' ? { progressPct: act.progressPct } : {}),
+          });
+          summaries.push(`Updated deliverable "${d.title}"`);
+        }
+      } else if (kind === 'DELETE_PRO_DELIVERABLE') {
+        const d = state.proDeliverables.find(
+          (x) =>
+            x.id === act.deliverableId ||
+            (act.title && x.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (d) {
+          deleteProDeliverable(d.id);
+          summaries.push(`Deleted deliverable "${d.title}"`);
+        }
+      } else if (kind === 'UPDATE_TRIP') {
+        const trip = state.trips.find(
+          (t) =>
+            t.id === act.tripId ||
+            (act.destination && t.destination.toLowerCase().includes(act.destination.toLowerCase())) ||
+            (act.title && t.destination.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (trip) {
+          updateTrip(trip.id, {
+            ...(act.dates ? { dates: act.dates } : {}),
+            ...(typeof act.budget === 'number' ? { budget: act.budget } : {}),
+            ...(act.statusText ? { status: act.statusText as 'Dreaming' | 'Planning' | 'Booked' | 'Completed' } : {}),
+          });
+          summaries.push(`Updated trip "${trip.destination}"`);
+        }
+      } else if (kind === 'CONTRIBUTE_TRIP_JAR' && typeof act.amount === 'number') {
+        const trip = state.trips.find(
+          (t) =>
+            t.id === act.tripId ||
+            (act.destination && t.destination.toLowerCase().includes(act.destination.toLowerCase())) ||
+            (act.title && t.destination.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (trip) {
+          contributeToTripJar(trip.id, act.amount, act.notes);
+          summaries.push(`Added ${formatMoney(act.amount, state.currency)} to "${trip.destination}"`);
+        }
+      } else if (kind === 'DELETE_TRIP') {
+        const trip = state.trips.find(
+          (t) =>
+            t.id === act.tripId ||
+            (act.destination && t.destination.toLowerCase().includes(act.destination.toLowerCase())) ||
+            (act.title && t.destination.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (trip) {
+          deleteTrip(trip.id);
+          summaries.push(`Removed trip "${trip.destination}"`);
+        }
+      } else if (kind === 'UPDATE_WISHLIST_ITEM') {
+        const w = state.wishlist.find(
+          (x) =>
+            x.id === act.wishlistId ||
+            (act.title && x.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (w) {
+          updateWishlistItem(w.id, {
+            ...(typeof act.savedAmount === 'number' ? { savedAmount: act.savedAmount } : {}),
+            ...(typeof act.targetAmount === 'number' ? { targetAmount: act.targetAmount } : {}),
+            ...(act.statusText === 'Purchased' ? { purchased: true } : {}),
+          });
+          summaries.push(`Updated wishlist "${w.title}"`);
+        }
+      } else if (kind === 'DELETE_WISHLIST_ITEM') {
+        const w = state.wishlist.find(
+          (x) =>
+            x.id === act.wishlistId ||
+            (act.title && x.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (w) {
+          deleteWishlistItem(w.id);
+          summaries.push(`Removed wishlist "${w.title}"`);
+        }
+      } else if (kind === 'UPDATE_SPACE_ENTRY') {
+        const entry = state.spaceEntries.find(
+          (e) =>
+            e.id === act.entryId ||
+            (act.title && e.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (entry) {
+          updateSpaceEntry(entry.id, {
+            ...(act.statusText ? { status: act.statusText } : {}),
+            ...(act.notes ? { notes: act.notes } : {}),
+          });
+          summaries.push(`Updated space item "${entry.title}"`);
+        }
+      } else if (kind === 'DELETE_SPACE_ENTRY') {
+        const entry = state.spaceEntries.find(
+          (e) =>
+            e.id === act.entryId ||
+            (act.title && e.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (entry) {
+          deleteSpaceEntry(entry.id);
+          summaries.push(`Deleted space item "${entry.title}"`);
+        }
+      } else if (kind === 'ADD_BRAIN_DUMP' && act.title) {
+        addBrainDump(act.title, act.zone, act.projectTag);
+        summaries.push(`Captured "${act.title}" to Inbox`);
+      } else if (kind === 'ASSIGN_BRAIN_DUMP') {
+        const item = state.brainDump.find(
+          (b) =>
+            b.id === act.brainDumpId ||
+            (act.title && b.text.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (item) {
+          const targetProj = act.projectId ?? defaultProjId;
+          assignBrainDumpToTask(item.id, targetProj, act.energy ?? 'Medium Ops', act.durationMinutes ?? 30);
+          summaries.push(`Converted inbox item "${item.text}" to task`);
+        }
+      } else if (kind === 'DELETE_BRAIN_DUMP') {
+        const item = state.brainDump.find(
+          (b) =>
+            b.id === act.brainDumpId ||
+            (act.title && b.text.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (item) {
+          deleteBrainDump(item.id);
+          summaries.push(`Removed inbox item "${item.text}"`);
+        }
+      } else if (kind === 'DELETE_HABIT') {
+        const h = state.habits.find(
+          (x) =>
+            x.id === act.habitId ||
+            (act.title && x.title.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (h) {
+          deleteHabit(h.id);
+          summaries.push(`Deleted habit "${h.title}"`);
+        }
+      } else if (kind === 'UPDATE_BIRTHDAY_EVENT') {
+        const ev = (state.birthdaysEvents ?? []).find(
+          (b) =>
+            b.id === act.birthdayId ||
+            (act.title && b.name.toLowerCase().includes(act.title.toLowerCase()))
+        );
+        if (ev) {
+          updateBirthdayEvent(ev.id, {
+            ...(act.date ? { date: act.date } : {}),
+            ...(act.giftIdea ? { giftIdea: act.giftIdea } : {}),
+            ...(typeof (act.budget ?? act.amount) === 'number' ? { budgetAmount: act.budget ?? act.amount } : {}),
+            ...(act.statusText ? { status: act.statusText as 'Idea' | 'Planned' | 'Purchased' } : {}),
+          });
+          summaries.push(`Updated event "${ev.name}"`);
+        }
       }
     });
 
@@ -4648,6 +5419,60 @@ export function AiCopilotModal({
       };
     }
 
+    // 8B. Executive Assistant Data Analysis & Report (Offline / Instant Snapshot)
+    if (
+      /\b(report|analy[sz]e|analysis|summary|audit|overview|how am i doing|status report)\b/i.test(
+        q
+      )
+    ) {
+      const openTasks = state.tasks.filter((t) => t.status === 'Todo');
+      const doneTasks = state.tasks.filter((t) => t.status === 'Completed');
+      const overdueCount = openTasks.filter((t) => t.dueDate && t.dueDate < sysCtx.todayIso).length;
+      const totalIncome = state.transactions.filter((t) => t.type === 'Income').reduce((s, t) => s + t.amount, 0);
+      const totalExpense = state.transactions.filter((t) => t.type === 'Expense').reduce((s, t) => s + t.amount, 0);
+      const invValue = state.investments.reduce((s, i) => s + i.currentValue, 0);
+      const bankTotal = state.bankAccounts.reduce((s, b) => s + b.balance, 0);
+      const unpaidBills = state.bills.filter((b) => !b.paidThisMonth);
+      const pendingRituals = state.standingInstructions.filter((si) => !si.executedThisMonth);
+      const focusMins = state.focusLogs.reduce((s, f) => s + (f.actualMinutes || 0), 0);
+
+      return {
+        headline: `Executive Assistant Report (${sysCtx.todayIso})`,
+        text: [
+          `**Execution:** ${doneTasks.length} completed · ${openTasks.length} open (${overdueCount} overdue) · ${Math.round((focusMins / 60) * 10) / 10}h focus logged · ${state.brainDump.length} in Quick Capture.`,
+          `**Finances:** Income ${formatMoney(totalIncome, state.currency)} vs Expense ${formatMoney(totalExpense, state.currency)} (Net ${formatMoney(totalIncome - totalExpense, state.currency)}) · Bank Balances ${formatMoney(bankTotal, state.currency)} · Investments ${formatMoney(invValue, state.currency)}.`,
+          `**Monthly Rituals & Bills:** ${unpaidBills.length} unpaid bill(s) · ${pendingRituals.length} pending standing instruction(s).`,
+          `**Life & Assets:** ${state.habits.filter((h) => h.completedToday).length}/${state.habits.length} habits done today · ${state.ownedAssets.length + state.landPlots.length} assets tracked · ${state.trips.length} trips.`,
+        ].join('\n\n'),
+        highlights: [
+          {
+            label: 'Projects',
+            title: `${doneTasks.length} Done / ${openTasks.length} Open`,
+            meta: `${overdueCount} overdue · ${Math.round((focusMins / 60) * 10) / 10}h focus`,
+            tone: overdueCount > 0 ? 'amber' : 'emerald',
+          },
+          {
+            label: 'Finances',
+            title: `Net ${formatMoney(totalIncome - totalExpense, state.currency)}`,
+            meta: `In ${formatMoney(totalIncome, state.currency)} · Out ${formatMoney(totalExpense, state.currency)}`,
+            tone: totalIncome >= totalExpense ? 'emerald' : 'amber',
+          },
+          {
+            label: 'Finances',
+            title: `Wealth ${formatMoney(bankTotal + invValue, state.currency)}`,
+            meta: `${unpaidBills.length} unpaid bills · ${pendingRituals.length} rituals pending`,
+            tone: 'blue',
+          },
+          {
+            label: 'Personal',
+            title: `${state.habits.filter((h) => h.completedToday).length}/${state.habits.length} Habits Today`,
+            meta: `${state.commitments.filter((c) => c.status !== 'Done').length} open commitments`,
+            tone: 'violet',
+          },
+        ],
+      };
+    }
+
     // 9. Open-ended / External General Query (NEVER creates bogus tasks or dumps Executive Pulse)
     return {
       headline: 'Cloud Key Required for Live Research',
@@ -4719,6 +5544,14 @@ export function AiCopilotModal({
             slot: p.slot,
             nextMilestone: p.nextMilestone,
             projectTag: p.projectTag,
+            ...(pz !== 'Work'
+              ? {
+                  stage: p.stage,
+                  monthlyRevenue: p.monthlyRevenue ?? 0,
+                  monthlyBurn: p.monthlyBurn ?? 0,
+                  metrics: p.metrics ?? [],
+                }
+              : {}),
           };
         }),
         teamMembers: state.teamMembers,
@@ -4735,6 +5568,17 @@ export function AiCopilotModal({
           dueDate: t.dueDate,
           isOverdue: Boolean(t.dueDate && t.dueDate < sysCtx.todayIso),
         })),
+        completedTasksRecent: state.tasks
+          .filter((t) => t.status === 'Completed')
+          .slice(0, 40)
+          .map((t) => ({
+            id: t.id,
+            title: t.title,
+            zone: t.zone,
+            projectTag: t.projectTag,
+            durationMinutes: t.durationMinutes,
+            completedAt: t.completedAt,
+          })),
         parkedTasks: state.tasks
           .filter((t) => t.status === 'Parked')
           .map((t) => ({
@@ -4744,31 +5588,98 @@ export function AiCopilotModal({
             zone: t.zone,
             projectTag: t.projectTag,
           })),
+        brainDumpInbox: state.brainDump.slice(0, 25).map((b) => ({
+          id: b.id,
+          text: b.text,
+          zone: b.zone,
+          projectTag: b.projectTag,
+          createdAt: b.createdAt,
+        })),
+        focusAndTimeSummary: {
+          focusSessionsCount: state.focusLogs.length,
+          totalFocusMinutesLogged: state.focusLogs.reduce((s, f) => s + (f.actualMinutes || 0), 0),
+          recentTimeLogs: (state.timeLogs ?? []).slice(0, 20),
+        },
         finances: {
           currency: state.currency,
+          householdIncome: state.householdIncome,
+          wallets: state.wallets ?? [],
           monthlyIncome: state.transactions
             .filter((t) => t.type === 'Income')
             .reduce((s, t) => s + t.amount, 0),
           monthlyExpense: state.transactions
             .filter((t) => t.type === 'Expense')
             .reduce((s, t) => s + t.amount, 0),
+          expenseByCategory: Object.entries(
+            state.transactions
+              .filter((t) => t.type === 'Expense')
+              .reduce<Record<string, number>>((acc, t) => {
+                acc[t.category] = (acc[t.category] ?? 0) + t.amount;
+                return acc;
+              }, {})
+          ).map(([category, total]) => ({ category, total })),
           investmentsTotal: state.investments.reduce(
             (s, i) => s + i.currentValue,
             0
           ),
+          investments: state.investments.map((i) => ({
+            id: i.id,
+            name: i.name,
+            assetClass: i.assetClass,
+            investedAmount: i.investedAmount,
+            currentValue: i.currentValue,
+          })),
+          bankAccounts: state.bankAccounts.map((b) => ({
+            id: b.id,
+            bankName: b.bankName,
+            label: b.label,
+            role: b.role,
+            balance: b.balance,
+          })),
+          creditCards: state.creditCards.map((c) => ({
+            id: c.id,
+            cardName: c.cardName,
+            unbilledSpend: c.unbilledSpend,
+            statementDay: c.statementDay,
+            dueDay: c.dueDay,
+          })),
+          standingInstructions: state.standingInstructions.map((si) => ({
+            id: si.id,
+            title: si.title,
+            targetAccount: si.targetAccount,
+            bucket: si.bucket,
+            amount: si.amount,
+            kind: si.kind,
+            executedThisMonth: si.executedThisMonth,
+          })),
           reserveGoals: state.reserveGoals.map((g) => ({
             id: g.id,
             title: g.title,
             currentBalance: g.currentBalance,
             targetAmount: g.targetAmount,
+            monthlyContribution: g.monthlyContribution,
           })),
         },
-        assets: state.landPlots.map((p) => ({
-          id: p.id,
-          name: p.name,
-          phase: p.phase,
-          projectedMonthlyYield: p.projectedMonthlyYield,
-        })),
+        assets: {
+          landPlots: state.landPlots.map((p) => ({
+            id: p.id,
+            name: p.name,
+            phase: p.phase,
+            projectedMonthlyYield: p.projectedMonthlyYield,
+            milestones: p.milestones,
+          })),
+          ownedAssets: state.ownedAssets,
+          assetPipeline: state.assetPipeline,
+        },
+        personalLife: {
+          habits: state.habits,
+          commitments: state.commitments,
+          proDeliverables: state.proDeliverables,
+          trips: state.trips,
+          wishlist: state.wishlist,
+          groceriesCount: state.groceries.filter((g) => !g.done).length,
+          groceriesPending: state.groceries.filter((g) => !g.done).slice(0, 20),
+        },
         spaces: state.spaces
           .filter((s) => s.enabled)
           .map((sp) => ({
@@ -4777,11 +5688,71 @@ export function AiCopilotModal({
             entries: state.spaceEntries
               .filter((e) => e.spaceId === sp.id)
               .map((e) => ({
+                id: e.id,
                 title: e.title,
                 status: e.status,
                 checklist: e.checklist?.map((c) => c.text),
               })),
           })),
+        notes: state.notes
+          .filter((n) => !n.archived)
+          .slice(0, 40)
+          .map((n) => ({
+            id: n.id,
+            title: n.title || 'Untitled Note',
+            scope: n.scope,
+            zone: n.zone,
+            folder: n.folder,
+            tags: n.tags,
+            pinned: n.pinned,
+            checklist: n.checklist,
+            snippet: n.content.slice(0, 600),
+          })),
+        scheduleBlocks: state.scheduleBlocks.map((b) => ({
+          id: b.id,
+          column: b.column,
+          title: b.title,
+          timeRange: b.timeRange,
+          type: b.type,
+          assignedProjectId: b.assignedProjectId,
+        })),
+        recentTransactions: state.transactions.slice(0, 40).map((t) => ({
+          id: t.id,
+          title: t.title,
+          type: t.type,
+          bucket: t.bucket,
+          category: t.category,
+          amount: t.amount,
+          date: t.date,
+        })),
+        bills: state.bills.map((b) => ({
+          id: b.id,
+          title: b.title,
+          category: b.category,
+          amount: b.amount,
+          dueDay: b.dueDay,
+          paidThisMonth: b.paidThisMonth,
+        })),
+        birthdaysEvents: (state.birthdaysEvents ?? []).map((ev) => ({
+          id: ev.id,
+          name: ev.name,
+          date: ev.date,
+          budgetAmount: ev.budgetAmount,
+          status: ev.status,
+        })),
+        vaultSummary: {
+          documentTitles: state.vaultDocs.slice(0, 20).map((d) => ({
+            title: d.title,
+            category: d.category,
+            expiryOrRenewal: d.expiryOrRenewal,
+          })),
+        },
+        integrationsSummary: {
+          googleCalendarConnected: Boolean(state.googleCalendarConfig?.calendarId),
+          connectedIntegrations: state.integrations
+            .filter((i) => i.status === 'Connected')
+            .map((i) => i.name),
+        },
       };
 
       const systemInstructionText = `You are VeeOS Co-Pilot, an intelligent, context-aware assistant inside the user's Life & Work OS.
@@ -4806,6 +5777,17 @@ CORE BEHAVIOR:
    - Concrete mutations: include "proposed_actions" using CREATE_EVENT, UPDATE_EVENT, DELETE_EVENT, CREATE_PROJECT (for creating Work Office Projects with "zone": "Work" or Projects with "zone": "Projects"), CREATE_TASK (include exact "projectId" & "projectTag", optional "assignee" from teamMembers & "delegationStatus": "Actionable" | "Waiting On", and "taskStatus": "Parked" when user asks to park/backlog/save for later), UPDATE_TASK (ALWAYS include real "taskId" & "title" from workspaceSnapshot.tasks + any updated fields: "durationMinutes", "priority", "energy", "date", "assignee", "delegationStatus", or "taskStatus"), PARK_TASK, UNPARK_SCHEDULE_TASK, PARK_PROJECT, CREATE_PROJECT_AND_TASK, LOG_TIME, LOG_HABIT, COMPLETE_TASK, BULK_UPDATE_TASKS, SAFE_DELETE_TASKS, ADD_SPACE_ITEMS, LOG_EXPENSE.
    - STRICT PROJECT RESOLUTION: ALWAYS match "projectId" & "projectTag" from workspaceSnapshot.projects (even if status is Parked). NEVER silently fall back to Readymadefiles or another project! If the user asks to add a task to a project not in workspaceSnapshot.projects, return "clarification_prompt" with "log_type": "project_resolution" and options including "+ Create '<Name>'" + existing projects.
    - EXPLICIT PARK COMMANDS: When user says "lets park this" / "park <project>", YOU MUST emit a PARK_PROJECT action in "proposed_actions" — never claim something was parked in prose without an action!
+    - FULL-OS A-TO-Z ASSISTANT CAPABILITIES (READ, ANALYZE, REPORT, ADD, EDIT, COMPLETE, ARCHIVE, REMOVE ACROSS ALL MODULES):
+      You have read access to ALL live workspaceSnapshot modules: tasks, completedTasksRecent, parkedTasks, brainDumpInbox, focusAndTimeSummary, projects, calendarEvents, notes (with checklist & 600-char content), scheduleBlocks, finances (householdIncome, wallets, bankAccounts, creditCards, standingInstructions, investments, reserveGoals, expenseByCategory, recentTransactions, bills), assets (landPlots, ownedAssets, assetPipeline), personalLife (habits, commitments, proDeliverables, trips, wishlist, groceriesPending), spaces, birthdaysEvents, vaultSummary (doc titles only, never passwords), and integrationsSummary.
+      • Notes: createNote, UPDATE_NOTE, APPEND_NOTE, ARCHIVE_NOTE, DELETE_NOTE
+      • Projects: CREATE_PROJECT, UPDATE_PROJECT, UPDATE_PROJECT_DETAILS (milestone, stage, monthlyRevenue, monthlyBurn, slot), PARK_PROJECT, DELETE_PROJECT, CREATE_PROJECT_AND_TASK
+      • Inbox / Brain Dump: ADD_BRAIN_DUMP, ASSIGN_BRAIN_DUMP, DELETE_BRAIN_DUMP
+      • Weekly Plan: ADD_SCHEDULE_BLOCK, UPDATE_SCHEDULE_BLOCK, DELETE_SCHEDULE_BLOCK
+      • Finances & Rituals: LOG_EXPENSE, DELETE_TRANSACTION, ADD_BILL, TOGGLE_BILL_PAID, DELETE_BILL, EXECUTE_STANDING_INSTRUCTION, ADD_STANDING_INSTRUCTION, DELETE_STANDING_INSTRUCTION, ADD_BANK_ACCOUNT, UPDATE_BANK_BALANCE, DELETE_BANK_ACCOUNT, ADD_CREDIT_CARD, UPDATE_CREDIT_CARD_SPEND, SETTLE_CREDIT_CARD, DELETE_CREDIT_CARD, update_investment, DELETE_INVESTMENT, update_reserve_goal
+      • Assets & Pipeline: update_land_plot, ADD_OWNED_ASSET, DELETE_OWNED_ASSET, ADD_ASSET_BUILD, UPDATE_ASSET_BUILD_PROGRESS, DELETE_ASSET_BUILD
+      • Personal Life, Career & Spaces: LOG_HABIT, DELETE_HABIT, ADD_COMMITMENT, UPDATE_COMMITMENT_STATUS, DELETE_COMMITMENT, ADD_PRO_DELIVERABLE, UPDATE_PRO_DELIVERABLE, DELETE_PRO_DELIVERABLE, add_trip, UPDATE_TRIP, CONTRIBUTE_TRIP_JAR, DELETE_TRIP, add_wishlist, UPDATE_WISHLIST_ITEM, DELETE_WISHLIST_ITEM, ADD_SPACE_ITEMS, UPDATE_SPACE_ENTRY, DELETE_SPACE_ENTRY, ADD_BIRTHDAY_EVENT, UPDATE_BIRTHDAY_EVENT, DELETE_BIRTHDAY_EVENT
+      • Navigation: OPEN_VIEW ("dashboard" | "calendar" | "notes" | "reports" | "startups" | "career" | "finance" | "assets" | "vault" | "life" | "spaces" | "wishlist" | "blueprint" | "reset" | "integrations" | "settings")
+      • EXECUTIVE ASSISTANT ANALYSIS & REPORTING: When asked to analyze data or generate a report (daily/weekly/monthly/finance/productivity/project/life report), compute real numbers from workspaceSnapshot (income vs expenses, savings rate, top spending categories, unpaid bills/rituals, investment gain, task completion vs overdue count, focus hours, startup revenue/burn, habit streaks, upcoming birthdays/expiries), give a crisp executive summary in "reply" with concrete insights & recommendations, and populate 4–6 "highlights" cards with exact metrics. Keep "proposed_actions": [] unless the user asks to take action.
 7. HIGHLIGHT CARDS: EVERY highlight object MUST use these exact 4 fields:
    { "label": "Work | Projects | Personal | Finances", "title": "Exact item name", "meta": "Duration, timing, or metric", "tone": "blue | emerald | amber | violet" }
 8. OUTPUT STRICT JSON ONLY (no markdown code fences, no model names):

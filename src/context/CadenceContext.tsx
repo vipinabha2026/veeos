@@ -327,6 +327,7 @@ interface CadenceContextValue {
   removeBoardStatus: (id: string) => void;
   reorderBoardStatuses: (fromIndex: number, toIndex: number) => void;
   toggleTask: (taskId: string) => void;
+  reorderTasks: (sourceTaskId: string, targetTaskId: string) => void;
   toggleStarTask: (taskId: string) => void;
   deleteTask: (taskId: string) => void;
   restoreTask: (taskId: string) => void;
@@ -2534,6 +2535,19 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         boardStatuses: curr,
         taskStatuses: curr.map((c) => c.label),
       };
+    });
+  };
+
+  const reorderTasks = (sourceTaskId: string, targetTaskId: string) => {
+    if (!sourceTaskId || !targetTaskId || sourceTaskId === targetTaskId) return;
+    setState((prev) => {
+      const fromIdx = prev.tasks.findIndex((t) => t.id === sourceTaskId);
+      const toIdx = prev.tasks.findIndex((t) => t.id === targetTaskId);
+      if (fromIdx < 0 || toIdx < 0) return prev;
+      const next = [...prev.tasks];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return { ...prev, tasks: next };
     });
   };
 
@@ -6808,6 +6822,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
         removeBoardStatus,
         reorderBoardStatuses,
         toggleTask,
+        reorderTasks,
         toggleStarTask,
         deleteTask,
         restoreTask,

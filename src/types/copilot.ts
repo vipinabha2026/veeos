@@ -52,8 +52,59 @@ export interface CopilotAction {
     | 'UNPARK_SCHEDULE_TASK'
     | 'PARK_PROJECT'
     | 'CREATE_PROJECT'
+    | 'UPDATE_PROJECT'
+    | 'DELETE_PROJECT'
     | 'UPDATE_TASK'
-    | 'CREATE_PROJECT_AND_TASK';
+    | 'CREATE_PROJECT_AND_TASK'
+    | 'UPDATE_NOTE'
+    | 'APPEND_NOTE'
+    | 'ARCHIVE_NOTE'
+    | 'DELETE_NOTE'
+    | 'DELETE_TRANSACTION'
+    | 'ADD_BILL'
+    | 'TOGGLE_BILL_PAID'
+    | 'ADD_BIRTHDAY_EVENT'
+    | 'DELETE_BIRTHDAY_EVENT'
+    | 'ADD_SCHEDULE_BLOCK'
+    | 'UPDATE_SCHEDULE_BLOCK'
+    | 'DELETE_SCHEDULE_BLOCK'
+    | 'OPEN_VIEW'
+    | 'UPDATE_PROJECT_DETAILS'
+    | 'EXECUTE_STANDING_INSTRUCTION'
+    | 'ADD_STANDING_INSTRUCTION'
+    | 'DELETE_STANDING_INSTRUCTION'
+    | 'ADD_BANK_ACCOUNT'
+    | 'UPDATE_BANK_BALANCE'
+    | 'DELETE_BANK_ACCOUNT'
+    | 'ADD_CREDIT_CARD'
+    | 'UPDATE_CREDIT_CARD_SPEND'
+    | 'SETTLE_CREDIT_CARD'
+    | 'DELETE_CREDIT_CARD'
+    | 'DELETE_INVESTMENT'
+    | 'DELETE_BILL'
+    | 'ADD_OWNED_ASSET'
+    | 'DELETE_OWNED_ASSET'
+    | 'ADD_ASSET_BUILD'
+    | 'UPDATE_ASSET_BUILD_PROGRESS'
+    | 'DELETE_ASSET_BUILD'
+    | 'ADD_COMMITMENT'
+    | 'UPDATE_COMMITMENT_STATUS'
+    | 'DELETE_COMMITMENT'
+    | 'ADD_PRO_DELIVERABLE'
+    | 'UPDATE_PRO_DELIVERABLE'
+    | 'DELETE_PRO_DELIVERABLE'
+    | 'UPDATE_TRIP'
+    | 'CONTRIBUTE_TRIP_JAR'
+    | 'DELETE_TRIP'
+    | 'UPDATE_WISHLIST_ITEM'
+    | 'DELETE_WISHLIST_ITEM'
+    | 'UPDATE_SPACE_ENTRY'
+    | 'DELETE_SPACE_ENTRY'
+    | 'ADD_BRAIN_DUMP'
+    | 'ASSIGN_BRAIN_DUMP'
+    | 'DELETE_BRAIN_DUMP'
+    | 'DELETE_HABIT'
+    | 'UPDATE_BIRTHDAY_EVENT';
   id?: string;
   actionType?: string;
   targetSpace?: string;
@@ -103,6 +154,46 @@ export interface CopilotAction {
   targetDate?: string;
   habitTitle?: string;
   note?: string;
+  noteId?: string;
+  transactionId?: string;
+  billId?: string;
+  birthdayId?: string;
+  blockId?: string;
+  column?: 'weekday' | 'saturday' | 'sunday';
+  timeRange?: string;
+  blockType?: 'hard-lock' | 'sprint-slot';
+  targetView?: ViewId;
+  dueDay?: number;
+  autoPaySource?: string;
+  giftIdea?: string;
+  nextMilestone?: string;
+  stage?: 'Idea' | 'MVP' | 'Parked' | 'Revenue' | 'Scaling';
+  monthlyRevenue?: number;
+  monthlyBurn?: number;
+  bankAccountId?: string;
+  cardId?: string;
+  instructionId?: string;
+  assetId?: string;
+  buildId?: string;
+  commitmentId?: string;
+  deliverableId?: string;
+  tripId?: string;
+  wishlistId?: string;
+  entryId?: string;
+  brainDumpId?: string;
+  habitId?: string;
+  progressPct?: number;
+  valuation?: number;
+  monthlyYield?: number;
+  balance?: number;
+  unbilledSpend?: number;
+  statementDay?: number;
+  targetAmount?: number;
+  savedAmount?: number;
+  notes?: string;
+  cue?: string;
+  role?: string;
+  statusText?: string;
 }
 
 export interface ClarificationOption {
