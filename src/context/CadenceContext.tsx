@@ -5460,7 +5460,7 @@ export function CadenceProvider({ children }: { children: React.ReactNode }) {
     if (!/^\d{4}$/.test(pin)) return;
     setState((prev) => ({
       ...prev,
-      vaultPin: pin,
+      vaultPin: pinHash ? '' : pin,
       vaultPinHash: pinHash ?? prev.vaultPinHash,
     }));
   };

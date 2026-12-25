@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   RiArrowRightUpLine,
   RiCheckLine,
@@ -6,6 +6,7 @@ import {
   RiEyeLine,
   RiEyeOffLine,
   RiFileCopyLine,
+  RiFileExcel2Line,
   RiKey2Line,
   RiLayoutGridLine,
   RiListCheck2,
@@ -27,6 +28,7 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { ShieldIcon } from './Icons';
 import { Modal } from './Modal';
+import { VaultImportModal } from './VaultImportModal';
 
 const CRED_CATEGORY_STYLES: Record<string, string> = {
   'Business & SaaS': 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
@@ -72,6 +74,10 @@ export function VaultView() {
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockoutUntil, setLockoutUntil] = useState<number | null>(null);
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
+  const [importModalOpen, setImportModalOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<'credentials' | 'documents'>(
     isPartner ? 'documents' : 'credentials'
@@ -155,20 +161,81 @@ export function VaultView() {
     }
   };
 
+  // Rate-limit countdown for consecutive failed PIN attempts
+  useEffect(() => {
+    if (!lockoutUntil) return;
+    const tick = () => {
+      const remaining = Math.ceil((lockoutUntil - Date.now()) / 1000);
+      if (remaining <= 0) {
+        setLockoutUntil(null);
+        setLockoutSeconds(0);
+        setPinError(null);
+      } else {
+        setLockoutSeconds(remaining);
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [lockoutUntil]);
+
+  // Auto-lock Vault after 10 minutes of inactivity and clear memory on unload
+  useEffect(() => {
+    if (!unlocked) return;
+    let idleTimer = 0;
+    const lockNow = () => {
+      setUnlocked(false);
+      setDecryptedCreds([]);
+      setSessionPin('');
+      setRevealedIds({});
+    };
+    const resetIdle = () => {
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(lockNow, 10 * 60 * 1000);
+    };
+    resetIdle();
+    window.addEventListener('pointerdown', resetIdle, { passive: true });
+    window.addEventListener('keydown', resetIdle, { passive: true });
+    window.addEventListener('beforeunload', lockNow);
+    return () => {
+      window.clearTimeout(idleTimer);
+      window.removeEventListener('pointerdown', resetIdle);
+      window.removeEventListener('keydown', resetIdle);
+      window.removeEventListener('beforeunload', lockNow);
+    };
+  }, [unlocked]);
+
   const attemptUnlock = async (candidatePin: string) => {
     if (unlocking) return;
+    if (lockoutUntil && Date.now() < lockoutUntil) {
+      setPinError(`Too many incorrect attempts. Try again in ${Math.max(1, lockoutSeconds)}s.`);
+      return;
+    }
     setUnlocking(true);
     setPinError(null);
     try {
       const candidateHash = await hashVaultPin(candidatePin);
       const validHash = state.vaultPinHash
         ? candidateHash === state.vaultPinHash
-        : candidatePin === state.vaultPin;
+        : Boolean(state.vaultPin && candidatePin === state.vaultPin);
 
       if (!validHash) {
-        setPinError('Incorrect PIN. Default demo PIN is 1234.');
+        const nextFailed = failedAttempts + 1;
+        setFailedAttempts(nextFailed);
+        setPinInput('');
+        if (nextFailed >= 5) {
+          setLockoutUntil(Date.now() + 30_000);
+          setPinError('Too many incorrect attempts. Locked for 30s.');
+        } else {
+          setPinError('Incorrect PIN. Please try again.');
+        }
         setUnlocking(false);
         return;
+      }
+
+      if (!state.vaultPinHash) {
+        // Clear any legacy plaintext PIN once hashed
+        setVaultPin(candidatePin, candidateHash);
       }
 
       if (state.encryptedVaultCredentials) {
@@ -185,6 +252,8 @@ export function VaultView() {
         setEncryptedVaultData(payload, candidateHash);
       }
 
+      setFailedAttempts(0);
+      setLockoutUntil(null);
       setSessionPin(candidatePin);
       setUnlocked(true);
       setPinInput('');
@@ -611,8 +680,8 @@ export function VaultView() {
             {pinError && (
               <p className="text-[12px] font-medium text-red-600">{pinError}</p>
             )}
-            <p className="text-[11.5px] text-[#9CA3AF] tabular-nums">
-              Demo PIN: <strong className="text-[#4B5563]">1234</strong>
+            <p className="text-[11.5px] text-[#9CA3AF]">
+              AES-256 encrypted · Auto-locks after 10 min idle
             </p>
           </form>
         </div>
@@ -646,6 +715,14 @@ export function VaultView() {
               {copiedMsg}
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setImportModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#18181B] transition-colors hover:bg-[#F9FAFB]"
+          >
+            <RiFileExcel2Line className="h-3.5 w-3.5 text-[#16A34A]" />
+            Import Excel
+          </button>
           <button
             type="button"
             onClick={() => setChangePinModal(true)}
@@ -1856,6 +1933,33 @@ export function VaultView() {
           </div>
         )}
       </Modal>
+
+      <VaultImportModal
+        open={importModalOpen}
+        defaultTarget={activeTab}
+        existingCreds={decryptedCreds}
+        existingDocs={state.vaultDocs}
+        onClose={() => setImportModalOpen(false)}
+        onImportCredentials={async (rows) => {
+          const today = new Date().toISOString().slice(0, 10);
+          const created: VaultCredential[] = rows.map((r, idx) => ({
+            id: `cred-${Date.now().toString(36)}-${idx}`,
+            service: r.service,
+            category: r.category,
+            username: r.username,
+            password: r.password,
+            url: r.url,
+            notes: r.notes,
+            updatedAt: today,
+          }));
+          await persistCredentials([...created, ...decryptedCreds], sessionPin);
+          flashCopy(`Imported ${created.length} encrypted credentials`);
+        }}
+        onImportDocuments={(rows) => {
+          rows.forEach((doc) => addVaultDoc(doc));
+          flashCopy(`Imported ${rows.length} documents`);
+        }}
+      />
     </div>
   );
 }
